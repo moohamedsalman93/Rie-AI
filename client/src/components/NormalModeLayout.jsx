@@ -162,6 +162,7 @@ export function NormalModeLayout({
     onMinimize,
     isTerminalOpen,
     onToggleTerminal,
+    onCloseTerminal,
     terminalLogs,
     apiStatus,
     messagesEndRef,
@@ -252,6 +253,34 @@ export function NormalModeLayout({
     const [showExitConfirm, setShowExitConfirm] = useState(false);
     const [isKnowledgePickerOpen, setIsKnowledgePickerOpen] = useState(false);
     const [isBrowserPanelOpen, setIsBrowserPanelOpen] = useState(false);
+
+    const prevTerminalOpenRef = useRef(isTerminalOpen);
+    const prevBrowserOpenRef = useRef(isBrowserPanelOpen);
+    const prevSidebarCollapsedRef = useRef(isSidebarCollapsed);
+
+    useEffect(() => {
+        if (isTerminalOpen && !prevTerminalOpenRef.current) {
+            setIsSidebarCollapsed(true);
+            setIsBrowserPanelOpen(false);
+        }
+        prevTerminalOpenRef.current = isTerminalOpen;
+    }, [isTerminalOpen]);
+
+    useEffect(() => {
+        if (isBrowserPanelOpen && !prevBrowserOpenRef.current) {
+            setIsSidebarCollapsed(true);
+            onCloseTerminal?.();
+        }
+        prevBrowserOpenRef.current = isBrowserPanelOpen;
+    }, [isBrowserPanelOpen, onCloseTerminal]);
+
+    useEffect(() => {
+        if (!isSidebarCollapsed && prevSidebarCollapsedRef.current) {
+            onCloseTerminal?.();
+            setIsBrowserPanelOpen(false);
+        }
+        prevSidebarCollapsedRef.current = isSidebarCollapsed;
+    }, [isSidebarCollapsed, onCloseTerminal]);
     const [browserEngine, setBrowserEngine] = useState(() => localStorage.getItem("rie_browser_engine") || "default");
     const [isBrowserBinaryAvailable, setIsBrowserBinaryAvailable] = useState(false);
     const attachmentBtnRef = useRef(null);
@@ -310,6 +339,8 @@ export function NormalModeLayout({
 
     const [browserPanelWidth, setBrowserPanelWidth] = useState(65);
     const [isResizingPanel, setIsResizingPanel] = useState(false);
+    const [terminalWidthPx, setTerminalWidthPx] = useState(500);
+    const [isResizingTerminal, setIsResizingTerminal] = useState(false);
     const [activeSkillsList, setActiveSkillsList] = useState([]);
     const [isFullWindow, setIsFullWindow] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1200);
     const isDragging = dragCounter > 0;
@@ -318,6 +349,7 @@ export function NormalModeLayout({
 
     const chatContainerRef = useRef(null);
     const workspaceContainerRef = useRef(null);
+    const terminalAsideRef = useRef(null);
     const [chatPanelWidthPx, setChatPanelWidthPx] = useState(800);
 
     useEffect(() => {
@@ -339,6 +371,56 @@ export function NormalModeLayout({
         e.preventDefault();
         setIsResizingPanel(true);
     };
+
+    const handleStartTerminalResize = (e) => {
+        e.preventDefault();
+        setIsResizingTerminal(true);
+    };
+
+    useEffect(() => {
+        if (!isResizingTerminal) return;
+
+        const prevCursor = document.body.style.cursor;
+        const prevUserSelect = document.body.style.userSelect;
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
+
+        const handleMouseMove = (e) => {
+            const containerRect = workspaceContainerRef.current?.getBoundingClientRect();
+            const containerWidth = containerRect ? containerRect.width : window.innerWidth;
+            const containerRight = containerRect ? containerRect.right : window.innerWidth;
+            const terminalRight = terminalAsideRef.current
+                ? terminalAsideRef.current.getBoundingClientRect().right
+                : containerRight;
+
+            const minChatWidthPx = 320;
+            const minTerminalWidthPx = 240;
+            const browserUsedPx = isBrowserPanelOpen ? (containerWidth * (browserPanelWidth / 100)) + 6 : 0;
+            const maxTerminalWidthPx = Math.max(
+                minTerminalWidthPx,
+                containerWidth - minChatWidthPx - browserUsedPx - 6
+            );
+
+            const newWidth = Math.min(
+                maxTerminalWidthPx,
+                Math.max(minTerminalWidthPx, terminalRight - e.clientX)
+            );
+            setTerminalWidthPx(Math.round(newWidth));
+        };
+
+        const handleMouseUp = () => {
+            setIsResizingTerminal(false);
+        };
+
+        window.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', handleMouseUp);
+        return () => {
+            document.body.style.cursor = prevCursor;
+            document.body.style.userSelect = prevUserSelect;
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+        };
+    }, [isResizingTerminal, isBrowserPanelOpen, browserPanelWidth]);
 
     useEffect(() => {
         if (!isResizingPanel) return;
@@ -596,725 +678,737 @@ export function NormalModeLayout({
 
                 {/* Split Workspace: Chat Area + Browser Panel */}
                 <div ref={workspaceContainerRef} className="flex flex-1 min-w-0 min-h-0 h-full overflow-hidden">
-                {/* Chat Area */}
-                <div
-                    ref={chatContainerRef}
-                    className={`flex flex-1 flex-col min-w-[320px] bg-neutral-950 relative ${isBrowserPanelOpen ? "border-r border-neutral-800/80" : ""}`}
-                >
-                    {/* Messenger Direct Header */}
-                    {activeFriendMeta?.isFriendChat && (
-                        <div className="shrink-0 px-5 py-3.5 bg-neutral-900/90 border-b border-neutral-800/90 backdrop-blur-md flex items-center justify-between gap-3 select-none z-10">
-                            <div className="flex items-center gap-3.5 min-w-0">
-                                <div className="relative shrink-0">
-                                    <div className="w-9 h-9 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center font-bold text-xs uppercase shadow-xs">
-                                        {(activeFriendMeta.friendEmail || activeFriendMeta.friendName || "P").substring(0, 2)}
-                                    </div>
-                                    <span className="absolute -bottom-0.5 -right-0.5 flex h-2.5 w-2.5">
-                                        {activeFriendMeta.isOnline && (
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                                        )}
-                                        <span className={`relative inline-flex rounded-full h-2.5 w-2.5 border-2 border-neutral-900 ${activeFriendMeta.isOnline ? "bg-emerald-500" : "bg-neutral-600"}`} />
-                                    </span>
-                                </div>
-                                <div className="min-w-0">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-sm font-semibold text-neutral-100 truncate">
-                                            {activeFriendMeta.friendEmail || activeFriendMeta.friendName || "Peer Connection"}
-                                        </span>
-                                        {activeFriendMeta.deviceName && (
-                                            <span className="text-[10px] text-emerald-300 font-mono bg-emerald-950/60 border border-emerald-500/25 px-1.5 py-0.5 rounded shrink-0">
-                                                💻 {activeFriendMeta.deviceName}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mt-0.5">
-                                        <span className={`font-medium ${activeFriendMeta.isOnline ? "text-emerald-400" : "text-neutral-500"}`}>
-                                            {activeFriendMeta.isOnline ? "Online" : "Offline"}
-                                        </span>
-                                        <span className="text-neutral-600">•</span>
-                                        <span>AI Mediated Connection</span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        const matchedFriend = (friends || []).find((f) => f.id === activeFriendMeta.friendId);
-                                        if (matchedFriend) {
-                                            onStartFriendChat(matchedFriend, true);
-                                        }
-                                    }}
-                                    className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-neutral-200 hover:text-white border border-neutral-700/60 text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
-                                    title="Start a fresh chat thread with this connection"
-                                >
-                                    <Plus size={14} />
-                                    <span>New Thread</span>
-                                </button>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Messages */}
-                    {!isNewChat || voiceControls ? (
-                        <main className={`flex-1 min-h-0 transition-transform duration-300 py-4 ${isBrowserPanelOpen ? "px-3" : (!isSidebarCollapsed ? "px-4" : "px-12")} overflow-y-auto overflow-x-hidden custom-scrollbar`}>
-                            <div className="max-w-3xl mx-auto w-full space-y-3">
-                                <KnowledgeChatBanner attachedKnowledge={attachedKnowledge} />
-                                <SkillsChatBanner activeSkills={activeSkillsList} />
-                                {isNewChat && voiceControls && <div className="py-12 text-center">
-                                    <h2 className="text-base font-medium text-neutral-200">Your voice, in this chat</h2>
-                                    <p className="mt-2 text-sm text-neutral-500">Your conversation and tool activity will appear here.</p>
-                                </div>}
-                                <AnimatePresence>
-                                    {messages.map((m) => {
-                                        if (m.from === 'bot' && (!m.blocks || m.blocks.length === 0) && (!m.text || !m.text.trim())) {
-                                            return null;
-                                        }
-                                        return (
-                                            <motion.div
-                                                key={m.id}
-                                                initial={{ opacity: 0, y: 10 }}
-                                                animate={{ opacity: 1, y: 0 }}
-                                                className={`flex flex-col ${m.from === 'user' ? 'items-end' : 'items-start'} w-full group`}
-                                            >
-                                                <div className={`flex items-end gap-2 min-w-0 w-full ${m.from === 'user' ? 'justify-end' : ''}`}>
-
-                                                    {m.from === 'user' && m.error && (
-                                                        <div className="flex items-center gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity mb-2">
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    onOpenMessageInNewChat?.(m);
-                                                                }}
-                                                                className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-800 transition-colors"
-                                                                title="Branch to new chat with history"
-                                                            >
-                                                                <GitBranch size={14} />
-                                                            </button>
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    onDeleteMessage(m.id);
-                                                                    onSend(m.text, false, m.image_url);
-                                                                }}
-                                                                className="p-1.5 rounded-lg text-red-400 hover:bg-neutral-800 transition-colors"
-                                                                title="Retry"
-                                                            >
-                                                                <RotateCw size={14} />
-                                                            </button>
-                                                            <div className="relative group/info">
-                                                                <div className="p-1.5 text-red-500 cursor-help">
-                                                                    <Info size={14} />
-                                                                </div>
-                                                                <div className="absolute right-full mr-2 top-1/2 -translate-y-1/2 w-48 p-2.5 bg-neutral-900 border border-red-500/30 rounded-lg text-xs text-red-200 opacity-0 group-hover/info:opacity-100 transition-opacity pointer-events-none z-10 shadow-xl backdrop-blur-sm break-all">
-                                                                    {m.errorMessage}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                    {m.from === 'user' && !m.error && (
-                                                        <div className="flex items-center gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity mb-2">
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    onOpenMessageInNewChat?.(m);
-                                                                }}
-                                                                className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-800 transition-colors"
-                                                                title="Branch to new chat with history"
-                                                            >
-                                                                <GitBranch size={14} />
-                                                            </button>
-                                                        </div>
-                                                    )}
-
-                                                    <div className={`min-w-0 max-w-full break-words overflow-x-hidden shadow-sm transition-all ${m.from === 'user'
-                                                        ? `rounded-2xl rounded-br-sm px-4 py-2.5 text-[13.5px] leading-relaxed ${m.error ? 'border border-red-500/40 bg-red-950/25 text-red-100' : 'bg-neutral-800/90 text-neutral-100 border border-neutral-700/60 shadow-neutral-950/20 backdrop-blur-sm'}`
-                                                        : 'text-[13.5px] leading-relaxed text-neutral-100'
-                                                        }`}>
-                                                        {m.image_url && (
-                                                            <div className="mb-2 overflow-hidden rounded-lg">
-                                                                <img src={m.image_url} alt="Attached" className="max-h-60 w-full object-cover" />
-                                                            </div>
-                                                        )}
-                                                        {m.url_previews?.length > 0 && (
-                                                            <LinkPreview previews={m.url_previews} />
-                                                        )}
-                                                        {m.clipboard && (
-                                                            <div className="mb-2 rounded-lg bg-emerald-500/5 border border-emerald-500/10 p-2.5">
-                                                                <div className="flex items-center gap-2 mb-1.5 opacity-80">
-                                                                    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-emerald-400">
-                                                                        <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
-                                                                        <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                                                                    </svg>
-                                                                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Clipboard Content</span>
-                                                                </div>
-                                                                <p className="text-[11px] text-neutral-300 line-clamp-4 leading-relaxed font-mono italic">
-                                                                    {m.clipboard}
-                                                                </p>
-                                                            </div>
-                                                        )}
-                                                        {m.from === 'bot' ? (
-                                                            <div className="flex flex-col gap-2">
-                                                                {renderMessageBlocks(
-                                                                    m.blocks || [{ type: 'text', text: m.text }],
-                                                                    toolTooltipPlacement,
-                                                                    Boolean(m.isPartial) || m.id === streamingBotMessageId,
-                                                                    onAnswerQuestion || ((_id, text) => onSend(text)),
-                                                                    onCancelSubAgent,
-                                                                    onSend,
-                                                                    openSubchat
-                                                                )}
-                                                            </div>
-                                                        ) : (
-                                                            m.text
-                                                        )}
-                                                    </div>
-                                                </div>
-                                                <span className={`mt-1 px-1 text-[10px] font-medium tracking-wide select-none ${m.error ? 'text-red-400' : 'text-neutral-500'}`}>
-                                                    {m.from === 'user' ? 'You' : 'Assistant'} {m.error && '• Failed'}
-                                                </span>
-                                            </motion.div>
-                                        );
-                                    })}
-                                </AnimatePresence>
-                                {shouldShowThinkingShimmer && (
-                                    <motion.div
-                                        initial={{ opacity: 0, y: 4 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        transition={{ duration: 0.2 }}
-                                        className="flex items-center gap-2.5 text-neutral-400 py-1.5 px-1 select-none"
-                                    >
-                                        {retryStatus?.message ? (
-                                            <span className="inline-flex items-center gap-1.5 text-[12px] text-neutral-400 font-medium">
-                                                <RotateCw size={12} className="animate-spin text-neutral-400 shrink-0" />
-                                                <span>{retryStatus.message}</span>
-                                            </span>
-                                        ) : (
-                                            <>
-                                                <span className="flex gap-1 items-center shrink-0">
-                                                    <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-pulse" />
-                                                    <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-pulse [animation-delay:200ms]" />
-                                                    <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-pulse [animation-delay:400ms]" />
-                                                </span>
-                                                <span className="text-[12px] text-neutral-500 font-medium">Thinking...</span>
-                                            </>
-                                        )}
-                                    </motion.div>
-                                )}
-                                {pendingAction && (
-                                    <HITLApproval
-                                        hitl={pendingAction}
-                                        onDecision={onActionDecision}
-                                    />
-                                )}
-
-                                <div className={`${voiceControls ? "h-2" : "h-28"} w-2`}>
-
-                                </div>
-                            </div>
-                            <div ref={messagesEndRef} />
-                        </main>
-                    ) : (
-                        <main className={`flex-1 min-h-0 flex flex-col items-center justify-center p-6 overflow-y-auto custom-scrollbar pb-28 ${isBrowserPanelOpen ? "px-3" : (!isSidebarCollapsed ? "px-12" : "px-12")}`}>
-                            <div className="w-full max-w-3xl mx-auto flex flex-col justify-center py-4">
-                                <motion.div
-                                    initial={{ opacity: 0, y: -10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    className="flex flex-col items-center text-center mb-6 space-y-1.5 select-none"
-                                >
-                                    <h1 className={`font-bold text-white font-sans tracking-tight ${chatPanelWidthPx < 480
-                                        ? 'text-xl'
-                                        : chatPanelWidthPx < 640
-                                            ? 'text-2xl'
-                                            : 'text-3xl'
-                                        }`}>
-                                        How can I help you today?
-                                    </h1>
-
-                                    <p className="text-xs sm:text-sm text-neutral-400/90 max-w-md">
-                                        Select a quick action below or ask Rie-AI to schedule, search, write, or build.
-                                    </p>
-                                </motion.div>
-
-                                {/* 4 Scenario Cards */}
-                                <motion.div
-                                    initial={{ opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    transition={{ delay: 0.05 }}
-                                    className={`grid gap-2.5 w-full mb-6 ${chatPanelWidthPx < 400
-                                        ? 'grid-cols-2'
-                                        : chatPanelWidthPx < 640
-                                            ? 'grid-cols-2'
-                                            : 'grid-cols-4'
-                                        }`}
-                                >
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setInput("Search the web or research a topic");
-                                            textareaRef?.current?.focus();
-                                        }}
-                                        className={`group relative rounded-xl bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 hover:border-teal-500/30 transition-all duration-200 cursor-pointer text-left flex ${chatPanelWidthPx < 400
-                                            ? 'flex-row items-center gap-3 min-h-[3.25rem] p-3'
-                                            : 'flex-col justify-between min-h-[5.75rem] p-3.5 gap-2.5'
-                                            } shadow-md hover:shadow-teal-500/10 hover:-translate-y-0.5`}
-                                    >
-                                        <div className="w-7 h-7 rounded-full bg-teal-950/80 border border-teal-500/40 text-teal-400 flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
-                                            <Search size={16} />
-                                        </div>
-                                        <span className="text-[11.5px] sm:text-xs font-medium text-neutral-300 group-hover:text-white transition-colors leading-snug font-sans">
-                                            Search the web & research topics
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setInput("Schedule a task or set a reminder");
-                                            textareaRef?.current?.focus();
-                                        }}
-                                        className={`group relative rounded-xl bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 hover:border-purple-500/30 transition-all duration-200 cursor-pointer text-left flex ${chatPanelWidthPx < 400
-                                            ? 'flex-row items-center gap-3 min-h-[3.25rem] p-3'
-                                            : 'flex-col justify-between min-h-[5.75rem] p-3.5 gap-2.5'
-                                            } shadow-md hover:shadow-purple-500/10 hover:-translate-y-0.5`}
-                                    >
-                                        <div className="w-7 h-7 rounded-full bg-purple-950/80 border border-purple-500/40 text-purple-400 flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
-                                            <CalendarDays size={16} />
-                                        </div>
-                                        <span className="text-[11.5px] sm:text-xs font-medium text-neutral-300 group-hover:text-white transition-colors leading-snug font-sans">
-                                            Schedule tasks & set reminders
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setInput("Draft an article, email, or summary");
-                                            textareaRef?.current?.focus();
-                                        }}
-                                        className={`group relative rounded-xl bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 hover:border-emerald-500/30 transition-all duration-200 cursor-pointer text-left flex ${chatPanelWidthPx < 400
-                                            ? 'flex-row items-center gap-3 min-h-[3.25rem] p-3'
-                                            : 'flex-col justify-between min-h-[5.75rem] p-3.5 gap-2.5'
-                                            } shadow-md hover:shadow-emerald-500/10 hover:-translate-y-0.5`}
-                                    >
-                                        <div className="w-7 h-7 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
-                                            <PenLine size={16} />
-                                        </div>
-                                        <span className="text-[11.5px] sm:text-xs font-medium text-neutral-300 group-hover:text-white transition-colors leading-snug font-sans">
-                                            Draft content, emails & summaries
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setInput("Build a feature, tool, or script");
-                                            textareaRef?.current?.focus();
-                                        }}
-                                        className={`group relative rounded-xl bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 hover:border-amber-500/30 transition-all duration-200 cursor-pointer text-left flex ${chatPanelWidthPx < 400
-                                            ? 'flex-row items-center gap-3 min-h-[3.25rem] p-3'
-                                            : 'flex-col justify-between min-h-[5.75rem] p-3.5 gap-2.5'
-                                            } shadow-md hover:shadow-amber-500/10 hover:-translate-y-0.5`}
-                                    >
-                                        <div className="w-7 h-7 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-400 flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
-                                            <Hammer size={16} />
-                                        </div>
-                                        <span className="text-[11.5px] sm:text-xs font-medium text-neutral-300 group-hover:text-white transition-colors leading-snug font-sans">
-                                            Build apps, tools & automate code
-                                        </span>
-                                    </button>
-                                </motion.div>
-                            </div>
-                        </main>
-                    )}
-
-                    {/* Input Area */}
-                    {voiceControls ? (
-                        <footer className="w-full shrink-0 bg-neutral-950 px-4 py-3 flex justify-center items-center">
-                            <VoiceControls {...voiceControls} />
-                        </footer>
-                    ) : <footer
-                        onDragEnter={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (!isLoading) setDragCounter(prev => prev + 1);
-                        }}
-                        onDragOver={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                        }}
-                        onDragLeave={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDragCounter(prev => prev - 1);
-                        }}
-                        onDrop={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDragCounter(0);
-                            if (isLoading) return;
-                            const files = e.dataTransfer.files;
-                            if (files && files.length > 0) {
-                                const file = files[0];
-                                if (file.type.startsWith("image/")) {
-                                    attachImageFile(file);
-                                }
-                            }
-                        }}
-                        className={`py-3 absolute bottom-0 left-0 w-full z-10 transition-all ${chatPanelWidthPx < 420 ? "px-2" : chatPanelWidthPx < 580 ? "px-3" : chatPanelWidthPx < 760 ? "px-4" : !isSidebarCollapsed ? "px-6" : "px-10 xl:px-16"}`}
+                    {/* Chat Area */}
+                    <div
+                        ref={chatContainerRef}
+                        className={`flex flex-1 flex-col min-w-[320px] bg-neutral-950 relative ${isBrowserPanelOpen ? "border-r border-neutral-800/80" : ""}`}
                     >
-                        <div className="w-full max-w-xl xl:max-w-3xl mx-auto">
-                            <div className={`w-full rounded-2xl bg-neutral-900 border ${activeFriendMeta?.isFriendChat
-                                ? "border-emerald-500/40 focus-within:border-emerald-400 focus-within:ring-1 focus-within:ring-emerald-500/20 shadow-emerald-950/20"
-                                : "border-neutral-800/90 focus-within:border-neutral-700/80"
-                                } shadow-2xl px-3.5 py-1.5 flex flex-col gap-2.5 transition-all`}>
-                                {/* Inline Attachments (if any attached) */}
-                                {(attachedImage || isScreenAttached || projectRoot || attachedClipboardText || (attachedKnowledge && attachedKnowledge.length > 0) || attachedFiles.length > 0) && (
-                                    <div className="flex items-center gap-2 flex-wrap px-1">
-                                        <AnimatePresence>
-                                            {attachedImage && (
-                                                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="relative flex items-center gap-1 shrink-0">
-                                                    <div className="h-6 w-6 overflow-hidden rounded border border-neutral-700">
-                                                        <img src={attachedImage} alt="Preview" className="h-full w-full object-cover" />
-                                                    </div>
-                                                    <button onClick={() => setAttachedImage(null)} className="text-neutral-400 hover:text-red-400 text-xs">×</button>
-                                                </motion.div>
+                        {/* Messenger Direct Header */}
+                        {activeFriendMeta?.isFriendChat && (
+                            <div className="shrink-0 px-5 py-3.5 bg-neutral-900/90 border-b border-neutral-800/90 backdrop-blur-md flex items-center justify-between gap-3 select-none z-10">
+                                <div className="flex items-center gap-3.5 min-w-0">
+                                    <div className="relative shrink-0">
+                                        <div className="w-9 h-9 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center font-bold text-xs uppercase shadow-xs">
+                                            {(activeFriendMeta.friendEmail || activeFriendMeta.friendName || "P").substring(0, 2)}
+                                        </div>
+                                        <span className="absolute -bottom-0.5 -right-0.5 flex h-2.5 w-2.5">
+                                            {activeFriendMeta.isOnline && (
+                                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                                             )}
-                                            {isScreenAttached && (
-                                                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[11px] text-emerald-400 shrink-0">
-                                                    <span>@screen</span>
-                                                    <button onClick={() => setIsScreenAttached(false)} className="text-emerald-400/60 hover:text-emerald-400">×</button>
-                                                </motion.div>
-                                            )}
-                                            {projectRoot && (
-                                                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-[11px] text-amber-400 max-w-[160px] truncate shrink-0">
-                                                    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-amber-400">
-                                                        <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-                                                    </svg>
-                                                    <span className="truncate">@{projectRootChip}</span>
-                                                    <button onClick={() => { setProjectRoot(null); setProjectRootChip(null); }} className="text-amber-400/60 hover:text-amber-400 ml-0.5">×</button>
-                                                </motion.div>
-                                            )}
-                                            {attachedClipboardText && (
-                                                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-pink-500/10 border border-pink-500/20 px-2 py-0.5 text-[11px] text-pink-400 shrink-0">
-                                                    <span>@clipboard</span>
-                                                    <button onClick={() => setAttachedClipboardText(null)} className="text-pink-400/60 hover:text-pink-400">×</button>
-                                                </motion.div>
-                                            )}
-                                            {attachedFiles.length > 0 && attachedFiles.map((file, idx) => (
-                                                <motion.div key={`file-${file.name}-${idx}`} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 text-[11px] text-cyan-400 max-w-[120px] truncate shrink-0">
-                                                    <span>@{file.name}</span>
-                                                    <button onClick={() => onRemoveAttachedFile?.(idx)} className="text-cyan-400/60 hover:text-cyan-400">×</button>
-                                                </motion.div>
-                                            ))}
-                                            <KnowledgeAttachmentChips attachedKnowledge={attachedKnowledge} onDetach={onDetachKnowledge} variant="compact" />
-                                        </AnimatePresence>
+                                            <span className={`relative inline-flex rounded-full h-2.5 w-2.5 border-2 border-neutral-900 ${activeFriendMeta.isOnline ? "bg-emerald-500" : "bg-neutral-600"}`} />
+                                        </span>
                                     </div>
-                                )}
-
-                                <>
-                                    {/* Textarea */}
-                                    <div className="relative flex items-center">
-                                        <textarea
-                                            ref={textareaRef}
-                                            rows={1}
-                                            value={input}
-                                            onChange={(e) => setInput(e.target.value)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' && !e.shiftKey) {
-                                                    e.preventDefault();
-                                                    onSend();
-                                                }
-                                            }}
-                                            onPaste={(e) => {
-                                                if (isLoading) return;
-                                                const items = e.clipboardData?.items || [];
-                                                for (const item of items) {
-                                                    if (item.kind === "file" && item.type.startsWith("image/")) {
-                                                        const file = item.getAsFile();
-                                                        if (file) {
-                                                            e.preventDefault();
-                                                            attachImageFile(file);
-                                                        }
-                                                        break;
-                                                    }
-                                                }
-                                            }}
-                                            placeholder={
-                                                activeFriendMeta?.isFriendChat
-                                                    ? `Ask Rie or query ${activeFriendMeta.deviceName || activeFriendMeta.friendName || "Peer"}...`
-                                                    : (isNewChat ? 'Do anything' : 'Type a message...')
-                                            }
-                                            className="w-full resize-none bg-transparent px-1 py-1 text-sm text-neutral-100 placeholder:text-neutral-500 outline-none max-h-[220px] custom-scrollbar font-sans"
-                                            disabled={isLoading}
-                                        />
-                                    </div>
-
-                                    {/* Bottom bar */}
-                                    <div className="flex items-center justify-between pt-2 border-t border-neutral-800/60 gap-1.5 min-w-0">
-                                        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
-                                            <div className="relative shrink-0">
-                                                <button
-                                                    ref={attachmentBtnRef}
-                                                    type="button"
-                                                    onClick={() => setIsAttachmentPopoverOpen(!isAttachmentPopoverOpen)}
-                                                    disabled={isLoading || isCapturing}
-                                                    className={`p-1.5 rounded-lg transition-colors ${isAttachmentPopoverOpen
-                                                        ? "bg-neutral-700/80 text-white"
-                                                        : "text-neutral-400 hover:text-white hover:bg-neutral-800"
-                                                        } disabled:opacity-50`}
-                                                    title="Attach"
-                                                >
-                                                    {isCapturing ? (
-                                                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-400 border-t-transparent" />
-                                                    ) : (
-                                                        <Paperclip size={16} />
-                                                    )}
-                                                </button>
-                                                <AnimatePresence>
-                                                    {isAttachmentPopoverOpen && (
-                                                        <AttachmentPopover
-                                                            isOpen={isAttachmentPopoverOpen}
-                                                            onClose={() => setIsAttachmentPopoverOpen(false)}
-                                                            triggerRef={attachmentBtnRef}
-                                                            onFileUpload={onFileUpload}
-                                                            onCaptureScreen={onCaptureScreen}
-                                                            onPickProjectPath={onPickProjectPath}
-                                                            onAttachClipboard={onAttachClipboard}
-                                                            onOpenCustomKnowledge={() => {
-                                                                setIsAttachmentPopoverOpen(false);
-                                                                setIsKnowledgePickerOpen(true);
-                                                            }}
-                                                        />
-                                                    )}
-                                                </AnimatePresence>
-
-                                                <KnowledgePickerModal
-                                                    isOpen={isKnowledgePickerOpen}
-                                                    onClose={() => setIsKnowledgePickerOpen(false)}
-                                                    onSelect={(pack) => onAttachKnowledge?.(pack)}
-                                                    attachedIds={attachedKnowledge.map((k) => k.id)}
-                                                    variant="popover"
-                                                />
-                                            </div>
-
-                                            {!isConnectionChat && (
-                                                <div className="flex items-center gap-1 shrink-0">
-                                                    <ModeToggle
-                                                        chatMode={chatMode}
-                                                        setChatMode={setChatMode}
-                                                        speedMode={speedMode}
-                                                        setSpeedMode={setSpeedMode}
-                                                        provider={provider}
-                                                    />
-                                                </div>
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-sm font-semibold text-neutral-100 truncate">
+                                                {activeFriendMeta.friendEmail || activeFriendMeta.friendName || "Peer Connection"}
+                                            </span>
+                                            {activeFriendMeta.deviceName && (
+                                                <span className="text-[10px] text-emerald-300 font-mono bg-emerald-950/60 border border-emerald-500/25 px-1.5 py-0.5 rounded shrink-0">
+                                                    💻 {activeFriendMeta.deviceName}
+                                                </span>
                                             )}
                                         </div>
+                                        <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mt-0.5">
+                                            <span className={`font-medium ${activeFriendMeta.isOnline ? "text-emerald-400" : "text-neutral-500"}`}>
+                                                {activeFriendMeta.isOnline ? "Online" : "Offline"}
+                                            </span>
+                                            <span className="text-neutral-600">•</span>
+                                            <span>AI Mediated Connection</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const matchedFriend = (friends || []).find((f) => f.id === activeFriendMeta.friendId);
+                                            if (matchedFriend) {
+                                                onStartFriendChat(matchedFriend, true);
+                                            }
+                                        }}
+                                        className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-neutral-200 hover:text-white border border-neutral-700/60 text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
+                                        title="Start a fresh chat thread with this connection"
+                                    >
+                                        <Plus size={14} />
+                                        <span>New Thread</span>
+                                    </button>
+                                </div>
+                            </div>
+                        )}
 
-                                        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
-                                            {!isConnectionChat && (
+                        {/* Messages */}
+                        {!isNewChat || voiceControls ? (
+                            <main className={`flex-1 min-h-0 transition-transform duration-300 py-4 ${isBrowserPanelOpen ? "px-3" : (!isSidebarCollapsed ? "px-4" : "px-12")} overflow-y-auto overflow-x-hidden custom-scrollbar`}>
+                                <div className="max-w-3xl mx-auto w-full space-y-3">
+                                    <KnowledgeChatBanner attachedKnowledge={attachedKnowledge} />
+                                    <SkillsChatBanner activeSkills={activeSkillsList} />
+                                    {isNewChat && voiceControls && <div className="py-12 text-center">
+                                        <h2 className="text-base font-medium text-neutral-200">Your voice, in this chat</h2>
+                                        <p className="mt-2 text-sm text-neutral-500">Your conversation and tool activity will appear here.</p>
+                                    </div>}
+                                    <AnimatePresence>
+                                        {messages.map((m) => {
+                                            if (m.from === 'bot' && (!m.blocks || m.blocks.length === 0) && (!m.text || !m.text.trim())) {
+                                                return null;
+                                            }
+                                            return (
+                                                <motion.div
+                                                    key={m.id}
+                                                    initial={{ opacity: 0, y: 10 }}
+                                                    animate={{ opacity: 1, y: 0 }}
+                                                    className={`flex flex-col ${m.from === 'user' ? 'items-end' : 'items-start'} w-full group`}
+                                                >
+                                                    <div className={`flex items-end gap-2 min-w-0 w-full ${m.from === 'user' ? 'justify-end' : ''}`}>
+
+                                                        {m.from === 'user' && m.error && (
+                                                            <div className="flex items-center gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity mb-2">
+                                                                <button
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        onOpenMessageInNewChat?.(m);
+                                                                    }}
+                                                                    className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-800 transition-colors"
+                                                                    title="Branch to new chat with history"
+                                                                >
+                                                                    <GitBranch size={14} />
+                                                                </button>
+                                                                <button
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        onDeleteMessage(m.id);
+                                                                        onSend(m.text, false, m.image_url);
+                                                                    }}
+                                                                    className="p-1.5 rounded-lg text-red-400 hover:bg-neutral-800 transition-colors"
+                                                                    title="Retry"
+                                                                >
+                                                                    <RotateCw size={14} />
+                                                                </button>
+                                                                <div className="relative group/info">
+                                                                    <div className="p-1.5 text-red-500 cursor-help">
+                                                                        <Info size={14} />
+                                                                    </div>
+                                                                    <div className="absolute right-full mr-2 top-1/2 -translate-y-1/2 w-48 p-2.5 bg-neutral-900 border border-red-500/30 rounded-lg text-xs text-red-200 opacity-0 group-hover/info:opacity-100 transition-opacity pointer-events-none z-10 shadow-xl backdrop-blur-sm break-all">
+                                                                        {m.errorMessage}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                        {m.from === 'user' && !m.error && (
+                                                            <div className="flex items-center gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity mb-2">
+                                                                <button
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        onOpenMessageInNewChat?.(m);
+                                                                    }}
+                                                                    className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-800 transition-colors"
+                                                                    title="Branch to new chat with history"
+                                                                >
+                                                                    <GitBranch size={14} />
+                                                                </button>
+                                                            </div>
+                                                        )}
+
+                                                        <div className={`min-w-0 max-w-full break-words overflow-x-hidden shadow-sm transition-all ${m.from === 'user'
+                                                            ? `rounded-2xl rounded-br-sm px-4 py-2.5 text-[13.5px] leading-relaxed ${m.error ? 'border border-red-500/40 bg-red-950/25 text-red-100' : 'bg-neutral-800/90 text-neutral-100 border border-neutral-700/60 shadow-neutral-950/20 backdrop-blur-sm'}`
+                                                            : 'text-[13.5px] leading-relaxed text-neutral-100'
+                                                            }`}>
+                                                            {m.image_url && (
+                                                                <div className="mb-2 overflow-hidden rounded-lg">
+                                                                    <img src={m.image_url} alt="Attached" className="max-h-60 w-full object-cover" />
+                                                                </div>
+                                                            )}
+                                                            {m.url_previews?.length > 0 && (
+                                                                <LinkPreview previews={m.url_previews} />
+                                                            )}
+                                                            {m.clipboard && (
+                                                                <div className="mb-2 rounded-lg bg-emerald-500/5 border border-emerald-500/10 p-2.5">
+                                                                    <div className="flex items-center gap-2 mb-1.5 opacity-80">
+                                                                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-emerald-400">
+                                                                            <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+                                                                            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                                                                        </svg>
+                                                                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Clipboard Content</span>
+                                                                    </div>
+                                                                    <p className="text-[11px] text-neutral-300 line-clamp-4 leading-relaxed font-mono italic">
+                                                                        {m.clipboard}
+                                                                    </p>
+                                                                </div>
+                                                            )}
+                                                            {m.from === 'bot' ? (
+                                                                <div className="flex flex-col gap-2">
+                                                                    {renderMessageBlocks(
+                                                                        m.blocks || [{ type: 'text', text: m.text }],
+                                                                        toolTooltipPlacement,
+                                                                        Boolean(m.isPartial) || m.id === streamingBotMessageId,
+                                                                        onAnswerQuestion || ((_id, text) => onSend(text)),
+                                                                        onCancelSubAgent,
+                                                                        onSend,
+                                                                        openSubchat
+                                                                    )}
+                                                                </div>
+                                                            ) : (
+                                                                m.text
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    <span className={`mt-1 px-1 text-[10px] font-medium tracking-wide select-none ${m.error ? 'text-red-400' : 'text-neutral-500'}`}>
+                                                        {m.from === 'user' ? 'You' : 'Assistant'} {m.error && '• Failed'}
+                                                    </span>
+                                                </motion.div>
+                                            );
+                                        })}
+                                    </AnimatePresence>
+                                    {shouldShowThinkingShimmer && (
+                                        <motion.div
+                                            initial={{ opacity: 0, y: 4 }}
+                                            animate={{ opacity: 1, y: 0 }}
+                                            transition={{ duration: 0.2 }}
+                                            className="flex items-center gap-2.5 text-neutral-400 py-1.5 px-1 select-none"
+                                        >
+                                            {retryStatus?.message ? (
+                                                <span className="inline-flex items-center gap-1.5 text-[12px] text-neutral-400 font-medium">
+                                                    <RotateCw size={12} className="animate-spin text-neutral-400 shrink-0" />
+                                                    <span>{retryStatus.message}</span>
+                                                </span>
+                                            ) : (
                                                 <>
-                                                    <ContextCircleBar
-                                                        threadId={currentThreadId}
-                                                        contextData={contextBreakdown}
-                                                        messages={messages}
-                                                        provider={provider}
-                                                        settings={settings}
-                                                    />
-
-                                                    <LlmProviderSelector
-                                                        provider={provider}
-                                                        onSelectProvider={onSelectProvider}
-                                                        settings={settings}
-                                                        onOpenSettings={onOpenSettings}
-                                                        onUpdateSetting={onUpdateSetting}
-                                                    />
+                                                    <span className="flex gap-1 items-center shrink-0">
+                                                        <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-pulse" />
+                                                        <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-pulse [animation-delay:200ms]" />
+                                                        <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-pulse [animation-delay:400ms]" />
+                                                    </span>
+                                                    <span className="text-[12px] text-neutral-500 font-medium">Thinking...</span>
                                                 </>
                                             )}
+                                        </motion.div>
+                                    )}
+                                    {pendingAction && (
+                                        <HITLApproval
+                                            hitl={pendingAction}
+                                            onDecision={onActionDecision}
+                                        />
+                                    )}
 
-                                            {/* Unified Action Button */}
-                                            <AnimatePresence mode="wait" initial={false}>
-                                                {isLoading ? (
-                                                    <motion.button
-                                                        key="btn-loading"
-                                                        initial={{ scale: 0.8, opacity: 0 }}
-                                                        animate={{ scale: 1, opacity: 1 }}
-                                                        exit={{ scale: 0.8, opacity: 0 }}
-                                                        transition={{ duration: 0.12 }}
-                                                        type="button"
-                                                        onClick={() => onCancel?.()}
-                                                        className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/30 active:scale-95 transition-all cursor-pointer"
-                                                        title="Stop generating"
-                                                    >
-                                                        <Square size={11} fill="currentColor" />
-                                                    </motion.button>
-                                                ) : hasContent ? (
-                                                    <motion.button
-                                                        key="btn-send"
-                                                        initial={{ scale: 0.8, opacity: 0 }}
-                                                        animate={{ scale: 1, opacity: 1 }}
-                                                        exit={{ scale: 0.8, opacity: 0 }}
-                                                        transition={{ duration: 0.12 }}
-                                                        type="button"
-                                                        onClick={onSend}
-                                                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 active:scale-95 shadow-sm transition-all cursor-pointer ${activeFriendMeta?.isFriendChat
-                                                            ? "bg-emerald-500 text-neutral-950 hover:bg-emerald-400 font-bold shadow-emerald-950/40"
-                                                            : "bg-white text-neutral-900 hover:bg-neutral-200"
-                                                            }`}
-                                                        title="Send message (Enter)"
-                                                    >
-                                                        <ArrowUp size={15} strokeWidth={2.5} />
-                                                    </motion.button>
-                                                ) : activeFriendMeta?.isFriendChat ? (
-                                                    <div
-                                                        className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-neutral-500 bg-neutral-800/40 opacity-50 cursor-not-allowed select-none"
-                                                        title="Type a message to send"
-                                                    >
-                                                        <ArrowUp size={15} strokeWidth={2} />
-                                                    </div>
-                                                ) : (
-                                                    <motion.button
-                                                        key="btn-live-voice"
-                                                        initial={{ scale: 0.8, opacity: 0 }}
-                                                        animate={{ scale: 1, opacity: 1 }}
-                                                        exit={{ scale: 0.8, opacity: 0 }}
-                                                        transition={{ duration: 0.12 }}
-                                                        type="button"
-                                                        onClick={onToggleLiveVoice}
-                                                        className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-neutral-400 hover:text-white hover:bg-neutral-800 active:scale-95 transition-all"
-                                                        title="Voice conversation (Gemini Live)"
-                                                    >
-                                                        <Mic size={15} />
-                                                    </motion.button>
+                                    <div className={`${voiceControls ? "h-2" : "h-28"} w-2`}>
+
+                                    </div>
+                                </div>
+                                <div ref={messagesEndRef} />
+                            </main>
+                        ) : (
+                            <main className={`flex-1 min-h-0 flex flex-col items-center justify-center p-6 overflow-y-auto custom-scrollbar pb-28 ${isBrowserPanelOpen ? "px-3" : (!isSidebarCollapsed ? "px-12" : "px-12")}`}>
+                                <div className="w-full max-w-3xl mx-auto flex flex-col justify-center py-4">
+                                    <motion.div
+                                        initial={{ opacity: 0, y: -10 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        className="flex flex-col items-center text-center mb-6 space-y-1.5 select-none"
+                                    >
+                                        <h1 className={`font-bold text-white font-sans tracking-tight ${chatPanelWidthPx < 480
+                                            ? 'text-xl'
+                                            : chatPanelWidthPx < 640
+                                                ? 'text-2xl'
+                                                : 'text-3xl'
+                                            }`}>
+                                            How can I help you today?
+                                        </h1>
+
+                                        <p className="text-xs sm:text-sm text-neutral-400/90 max-w-md">
+                                            Select a quick action below or ask Rie-AI to schedule, search, write, or build.
+                                        </p>
+                                    </motion.div>
+
+                                    {/* 4 Scenario Cards */}
+                                    <motion.div
+                                        initial={{ opacity: 0, y: 10 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        transition={{ delay: 0.05 }}
+                                        className={`grid gap-2.5 w-full mb-6 ${chatPanelWidthPx < 400
+                                            ? 'grid-cols-2'
+                                            : chatPanelWidthPx < 640
+                                                ? 'grid-cols-2'
+                                                : 'grid-cols-4'
+                                            }`}
+                                    >
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setInput("Search the web or research a topic");
+                                                textareaRef?.current?.focus();
+                                            }}
+                                            className={`group relative rounded-xl bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 hover:border-teal-500/30 transition-all duration-200 cursor-pointer text-left flex ${chatPanelWidthPx < 400
+                                                ? 'flex-row items-center gap-3 min-h-[3.25rem] p-3'
+                                                : 'flex-col justify-between min-h-[5.75rem] p-3.5 gap-2.5'
+                                                } shadow-md hover:shadow-teal-500/10 hover:-translate-y-0.5`}
+                                        >
+                                            <div className="w-7 h-7 rounded-full bg-teal-950/80 border border-teal-500/40 text-teal-400 flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
+                                                <Search size={16} />
+                                            </div>
+                                            <span className="text-[11.5px] sm:text-xs font-medium text-neutral-300 group-hover:text-white transition-colors leading-snug font-sans">
+                                                Search the web & research topics
+                                            </span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setInput("Schedule a task or set a reminder");
+                                                textareaRef?.current?.focus();
+                                            }}
+                                            className={`group relative rounded-xl bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 hover:border-purple-500/30 transition-all duration-200 cursor-pointer text-left flex ${chatPanelWidthPx < 400
+                                                ? 'flex-row items-center gap-3 min-h-[3.25rem] p-3'
+                                                : 'flex-col justify-between min-h-[5.75rem] p-3.5 gap-2.5'
+                                                } shadow-md hover:shadow-purple-500/10 hover:-translate-y-0.5`}
+                                        >
+                                            <div className="w-7 h-7 rounded-full bg-purple-950/80 border border-purple-500/40 text-purple-400 flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
+                                                <CalendarDays size={16} />
+                                            </div>
+                                            <span className="text-[11.5px] sm:text-xs font-medium text-neutral-300 group-hover:text-white transition-colors leading-snug font-sans">
+                                                Schedule tasks & set reminders
+                                            </span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setInput("Draft an article, email, or summary");
+                                                textareaRef?.current?.focus();
+                                            }}
+                                            className={`group relative rounded-xl bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 hover:border-emerald-500/30 transition-all duration-200 cursor-pointer text-left flex ${chatPanelWidthPx < 400
+                                                ? 'flex-row items-center gap-3 min-h-[3.25rem] p-3'
+                                                : 'flex-col justify-between min-h-[5.75rem] p-3.5 gap-2.5'
+                                                } shadow-md hover:shadow-emerald-500/10 hover:-translate-y-0.5`}
+                                        >
+                                            <div className="w-7 h-7 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
+                                                <PenLine size={16} />
+                                            </div>
+                                            <span className="text-[11.5px] sm:text-xs font-medium text-neutral-300 group-hover:text-white transition-colors leading-snug font-sans">
+                                                Draft content, emails & summaries
+                                            </span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setInput("Build a feature, tool, or script");
+                                                textareaRef?.current?.focus();
+                                            }}
+                                            className={`group relative rounded-xl bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800/80 hover:border-amber-500/30 transition-all duration-200 cursor-pointer text-left flex ${chatPanelWidthPx < 400
+                                                ? 'flex-row items-center gap-3 min-h-[3.25rem] p-3'
+                                                : 'flex-col justify-between min-h-[5.75rem] p-3.5 gap-2.5'
+                                                } shadow-md hover:shadow-amber-500/10 hover:-translate-y-0.5`}
+                                        >
+                                            <div className="w-7 h-7 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-400 flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
+                                                <Hammer size={16} />
+                                            </div>
+                                            <span className="text-[11.5px] sm:text-xs font-medium text-neutral-300 group-hover:text-white transition-colors leading-snug font-sans">
+                                                Build apps, tools & automate code
+                                            </span>
+                                        </button>
+                                    </motion.div>
+                                </div>
+                            </main>
+                        )}
+
+                        {/* Input Area */}
+                        {voiceControls ? (
+                            <footer className="w-full shrink-0 bg-neutral-950 px-4 py-3 flex justify-center items-center">
+                                <VoiceControls {...voiceControls} />
+                            </footer>
+                        ) : <footer
+                            onDragEnter={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (!isLoading) setDragCounter(prev => prev + 1);
+                            }}
+                            onDragOver={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            }}
+                            onDragLeave={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDragCounter(prev => prev - 1);
+                            }}
+                            onDrop={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDragCounter(0);
+                                if (isLoading) return;
+                                const files = e.dataTransfer.files;
+                                if (files && files.length > 0) {
+                                    const file = files[0];
+                                    if (file.type.startsWith("image/")) {
+                                        attachImageFile(file);
+                                    }
+                                }
+                            }}
+                            className={`py-3 absolute bottom-0 left-0 w-full z-10 transition-all ${chatPanelWidthPx < 420 ? "px-2" : chatPanelWidthPx < 580 ? "px-3" : chatPanelWidthPx < 760 ? "px-4" : !isSidebarCollapsed ? "px-6" : "px-10 xl:px-16"}`}
+                        >
+                            <div className="w-full max-w-xl xl:max-w-3xl mx-auto">
+                                <div className={`w-full rounded-2xl bg-neutral-900 border ${activeFriendMeta?.isFriendChat
+                                    ? "border-emerald-500/40 focus-within:border-emerald-400 focus-within:ring-1 focus-within:ring-emerald-500/20 shadow-emerald-950/20"
+                                    : "border-neutral-800/90 focus-within:border-neutral-700/80"
+                                    } shadow-2xl px-3.5 py-1.5 flex flex-col gap-2.5 transition-all`}>
+                                    {/* Inline Attachments (if any attached) */}
+                                    {(attachedImage || isScreenAttached || projectRoot || attachedClipboardText || (attachedKnowledge && attachedKnowledge.length > 0) || attachedFiles.length > 0) && (
+                                        <div className="flex items-center gap-2 flex-wrap px-1">
+                                            <AnimatePresence>
+                                                {attachedImage && (
+                                                    <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="relative flex items-center gap-1 shrink-0">
+                                                        <div className="h-6 w-6 overflow-hidden rounded border border-neutral-700">
+                                                            <img src={attachedImage} alt="Preview" className="h-full w-full object-cover" />
+                                                        </div>
+                                                        <button onClick={() => setAttachedImage(null)} className="text-neutral-400 hover:text-red-400 text-xs">×</button>
+                                                    </motion.div>
                                                 )}
+                                                {isScreenAttached && (
+                                                    <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[11px] text-emerald-400 shrink-0">
+                                                        <span>@screen</span>
+                                                        <button onClick={() => setIsScreenAttached(false)} className="text-emerald-400/60 hover:text-emerald-400">×</button>
+                                                    </motion.div>
+                                                )}
+                                                {projectRoot && (
+                                                    <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-[11px] text-amber-400 max-w-[160px] truncate shrink-0">
+                                                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-amber-400">
+                                                            <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+                                                        </svg>
+                                                        <span className="truncate">@{projectRootChip}</span>
+                                                        <button onClick={() => { setProjectRoot(null); setProjectRootChip(null); }} className="text-amber-400/60 hover:text-amber-400 ml-0.5">×</button>
+                                                    </motion.div>
+                                                )}
+                                                {attachedClipboardText && (
+                                                    <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-pink-500/10 border border-pink-500/20 px-2 py-0.5 text-[11px] text-pink-400 shrink-0">
+                                                        <span>@clipboard</span>
+                                                        <button onClick={() => setAttachedClipboardText(null)} className="text-pink-400/60 hover:text-pink-400">×</button>
+                                                    </motion.div>
+                                                )}
+                                                {attachedFiles.length > 0 && attachedFiles.map((file, idx) => (
+                                                    <motion.div key={`file-${file.name}-${idx}`} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 text-[11px] text-cyan-400 max-w-[120px] truncate shrink-0">
+                                                        <span>@{file.name}</span>
+                                                        <button onClick={() => onRemoveAttachedFile?.(idx)} className="text-cyan-400/60 hover:text-cyan-400">×</button>
+                                                    </motion.div>
+                                                ))}
+                                                <KnowledgeAttachmentChips attachedKnowledge={attachedKnowledge} onDetach={onDetachKnowledge} variant="compact" />
                                             </AnimatePresence>
                                         </div>
-                                    </div>
-                                </>
-                            </div>
-                        </div>
+                                    )}
 
-                    </footer>}
-
-                </div>
-
-                {/* Terminal Sidebar - real terminal look */}
-                <AnimatePresence>
-                    {isTerminalOpen && (
-                        <motion.aside
-                            initial={{ width: 0, opacity: 0 }}
-                            animate={{ width: 320, opacity: 1 }}
-                            exit={{ width: 0, opacity: 0 }}
-                            transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-                            className="bg-[#0c0c0c] border-l border-neutral-800 flex flex-col overflow-hidden shrink-0"
-                        >
-                            {/* Terminal title bar */}
-                            <div className="h-9 flex items-center justify-between px-3 bg-[#1a1a1a] border-b border-neutral-800 shrink-0">
-                                <div className="flex items-center gap-2">
-                                    <div className="flex gap-1">
-                                        <div className="h-2 w-2 rounded-full bg-[#ff5f56]" />
-                                        <div className="h-2 w-2 rounded-full bg-[#ffbd2e]" />
-                                        <div className="h-2 w-2 rounded-full bg-[#27c93f]" />
-                                    </div>
-                                    <span className="text-[10px] font-medium text-neutral-500 ml-1.5 font-mono">Terminal</span>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                    <button
-                                        onClick={onClearTerminal}
-                                        className="p-1 rounded text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300 transition-colors"
-                                        title="Clear Terminal"
-                                    >
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                            <path d="M3 6h18"></path>
-                                            <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                                            <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                                        </svg>
-                                    </button>
-                                    <button
-                                        onClick={onToggleTerminal}
-                                        className="p-1 rounded text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300 font-mono"
-                                    >
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                            <line x1="18" y1="6" x2="6" y2="18"></line>
-                                            <line x1="6" y1="6" x2="18" y2="18"></line>
-                                        </svg>
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Terminal output - single scroll, raw lines */}
-                            <div
-                                ref={terminalScrollRef}
-                                className="flex-1 overflow-y-auto overflow-x-auto custom-scrollbar p-3 font-mono text-[11px] leading-[1.45] text-[#d4d4d4] selection:bg-emerald-500/30"
-                                style={{ fontFamily: "ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace" }}
-                            >
-                                {terminalLogs.length === 0 ? (
-                                    <div className="flex h-full items-center justify-center text-neutral-600 text-xs">
-                                        <span className="text-[#3d8b40]">$</span>
-                                        <span className="terminal-cursor w-2 h-3 bg-[#3d8b40] ml-0.5 inline-block" />
-                                    </div>
-                                ) : (
                                     <>
-                                        {terminalLogs.map((log, i) => (
-                                            <div key={i} className="mb-1">
-                                                <div className="flex items-baseline gap-1 flex-wrap">
-                                                    <span className="text-[#3d8b40] shrink-0">$</span>
-                                                    <span className="text-[#d4d4d4] break-all">{log.command || "(command)"}</span>
+                                        {/* Textarea */}
+                                        <div className="relative flex items-center">
+                                            <textarea
+                                                ref={textareaRef}
+                                                rows={1}
+                                                value={input}
+                                                onChange={(e) => setInput(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter' && !e.shiftKey) {
+                                                        e.preventDefault();
+                                                        onSend();
+                                                    }
+                                                }}
+                                                onPaste={(e) => {
+                                                    if (isLoading) return;
+                                                    const items = e.clipboardData?.items || [];
+                                                    for (const item of items) {
+                                                        if (item.kind === "file" && item.type.startsWith("image/")) {
+                                                            const file = item.getAsFile();
+                                                            if (file) {
+                                                                e.preventDefault();
+                                                                attachImageFile(file);
+                                                            }
+                                                            break;
+                                                        }
+                                                    }
+                                                }}
+                                                placeholder={
+                                                    activeFriendMeta?.isFriendChat
+                                                        ? `Ask Rie or query ${activeFriendMeta.deviceName || activeFriendMeta.friendName || "Peer"}...`
+                                                        : (isNewChat ? 'Do anything' : 'Type a message...')
+                                                }
+                                                className="w-full resize-none bg-transparent px-1 py-1 text-sm text-neutral-100 placeholder:text-neutral-500 outline-none max-h-[220px] custom-scrollbar font-sans"
+                                                disabled={isLoading}
+                                            />
+                                        </div>
+
+                                        {/* Bottom bar */}
+                                        <div className="flex items-center justify-between pt-2 border-t border-neutral-800/60 gap-1.5 min-w-0">
+                                            <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+                                                <div className="relative shrink-0">
+                                                    <button
+                                                        ref={attachmentBtnRef}
+                                                        type="button"
+                                                        onClick={() => setIsAttachmentPopoverOpen(!isAttachmentPopoverOpen)}
+                                                        disabled={isLoading || isCapturing}
+                                                        className={`p-1.5 rounded-lg transition-colors ${isAttachmentPopoverOpen
+                                                            ? "bg-neutral-700/80 text-white"
+                                                            : "text-neutral-400 hover:text-white hover:bg-neutral-800"
+                                                            } disabled:opacity-50`}
+                                                        title="Attach"
+                                                    >
+                                                        {isCapturing ? (
+                                                            <div className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-400 border-t-transparent" />
+                                                        ) : (
+                                                            <Paperclip size={16} />
+                                                        )}
+                                                    </button>
+                                                    <AnimatePresence>
+                                                        {isAttachmentPopoverOpen && (
+                                                            <AttachmentPopover
+                                                                isOpen={isAttachmentPopoverOpen}
+                                                                onClose={() => setIsAttachmentPopoverOpen(false)}
+                                                                triggerRef={attachmentBtnRef}
+                                                                onFileUpload={onFileUpload}
+                                                                onCaptureScreen={onCaptureScreen}
+                                                                onPickProjectPath={onPickProjectPath}
+                                                                onAttachClipboard={onAttachClipboard}
+                                                                onOpenCustomKnowledge={() => {
+                                                                    setIsAttachmentPopoverOpen(false);
+                                                                    setIsKnowledgePickerOpen(true);
+                                                                }}
+                                                            />
+                                                        )}
+                                                    </AnimatePresence>
+
+                                                    <KnowledgePickerModal
+                                                        isOpen={isKnowledgePickerOpen}
+                                                        onClose={() => setIsKnowledgePickerOpen(false)}
+                                                        onSelect={(pack) => onAttachKnowledge?.(pack)}
+                                                        attachedIds={attachedKnowledge.map((k) => k.id)}
+                                                        variant="popover"
+                                                    />
                                                 </div>
-                                                {log.stdout && (
-                                                    <pre className="mt-0 mb-0 whitespace-pre-wrap break-all text-[#d4d4d4] font-inherit text-inherit leading-[1.45]">{log.stdout}</pre>
-                                                )}
-                                                {log.stderr && (
-                                                    <pre className="mt-0 mb-0 whitespace-pre-wrap break-all text-[#f14c4c] font-inherit text-inherit leading-[1.45]">{log.stderr}</pre>
-                                                )}
-                                                {log.status === 'ok' && !log.stdout && !log.stderr && (
-                                                    <pre className="mt-0 mb-0 text-neutral-600 text-[10px]">(no output)</pre>
-                                                )}
-                                                {log.returncode !== undefined && (
-                                                    <span className={`text-[10px] ${log.returncode === 0 ? 'text-neutral-600' : 'text-[#f14c4c]/80'}`}>
-                                                        {" "}[exit {log.returncode}]
-                                                    </span>
+
+                                                {!isConnectionChat && (
+                                                    <div className="flex items-center gap-1 shrink-0">
+                                                        <ModeToggle
+                                                            chatMode={chatMode}
+                                                            setChatMode={setChatMode}
+                                                            speedMode={speedMode}
+                                                            setSpeedMode={setSpeedMode}
+                                                            provider={provider}
+                                                        />
+                                                    </div>
                                                 )}
                                             </div>
-                                        ))}
-                                        <div className="flex items-center gap-0 mt-0.5">
-                                            <span className="text-[#3d8b40]">$</span>
-                                            <span className="terminal-cursor w-2 h-3 bg-[#3d8b40] ml-0.5 inline-block" />
+
+                                            <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+                                                {!isConnectionChat && (
+                                                    <>
+                                                        <ContextCircleBar
+                                                            threadId={currentThreadId}
+                                                            contextData={contextBreakdown}
+                                                            messages={messages}
+                                                            provider={provider}
+                                                            settings={settings}
+                                                        />
+
+                                                        <LlmProviderSelector
+                                                            provider={provider}
+                                                            onSelectProvider={onSelectProvider}
+                                                            settings={settings}
+                                                            onOpenSettings={onOpenSettings}
+                                                            onUpdateSetting={onUpdateSetting}
+                                                        />
+                                                    </>
+                                                )}
+
+                                                {/* Unified Action Button */}
+                                                <AnimatePresence mode="wait" initial={false}>
+                                                    {isLoading ? (
+                                                        <motion.button
+                                                            key="btn-loading"
+                                                            initial={{ scale: 0.8, opacity: 0 }}
+                                                            animate={{ scale: 1, opacity: 1 }}
+                                                            exit={{ scale: 0.8, opacity: 0 }}
+                                                            transition={{ duration: 0.12 }}
+                                                            type="button"
+                                                            onClick={() => onCancel?.()}
+                                                            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/30 active:scale-95 transition-all cursor-pointer"
+                                                            title="Stop generating"
+                                                        >
+                                                            <Square size={11} fill="currentColor" />
+                                                        </motion.button>
+                                                    ) : hasContent ? (
+                                                        <motion.button
+                                                            key="btn-send"
+                                                            initial={{ scale: 0.8, opacity: 0 }}
+                                                            animate={{ scale: 1, opacity: 1 }}
+                                                            exit={{ scale: 0.8, opacity: 0 }}
+                                                            transition={{ duration: 0.12 }}
+                                                            type="button"
+                                                            onClick={onSend}
+                                                            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 active:scale-95 shadow-sm transition-all cursor-pointer ${activeFriendMeta?.isFriendChat
+                                                                ? "bg-emerald-500 text-neutral-950 hover:bg-emerald-400 font-bold shadow-emerald-950/40"
+                                                                : "bg-white text-neutral-900 hover:bg-neutral-200"
+                                                                }`}
+                                                            title="Send message (Enter)"
+                                                        >
+                                                            <ArrowUp size={15} strokeWidth={2.5} />
+                                                        </motion.button>
+                                                    ) : activeFriendMeta?.isFriendChat ? (
+                                                        <div
+                                                            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-neutral-500 bg-neutral-800/40 opacity-50 cursor-not-allowed select-none"
+                                                            title="Type a message to send"
+                                                        >
+                                                            <ArrowUp size={15} strokeWidth={2} />
+                                                        </div>
+                                                    ) : (
+                                                        <motion.button
+                                                            key="btn-live-voice"
+                                                            initial={{ scale: 0.8, opacity: 0 }}
+                                                            animate={{ scale: 1, opacity: 1 }}
+                                                            exit={{ scale: 0.8, opacity: 0 }}
+                                                            transition={{ duration: 0.12 }}
+                                                            type="button"
+                                                            onClick={onToggleLiveVoice}
+                                                            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-neutral-400 hover:text-white hover:bg-neutral-800 active:scale-95 transition-all"
+                                                            title="Voice conversation (Gemini Live)"
+                                                        >
+                                                            <Mic size={15} />
+                                                        </motion.button>
+                                                    )}
+                                                </AnimatePresence>
+                                            </div>
                                         </div>
-                                        <div ref={terminalBottomRef} className="h-0 w-0 shrink-0" aria-hidden />
                                     </>
-                                )}
+                                </div>
                             </div>
-                        </motion.aside>
-                    )}
-                </AnimatePresence>
 
-                {/* Draggable Divider Handle */}
-                {isBrowserPanelOpen && (
-                    <div
-                        onMouseDown={handleStartResize}
-                        className="w-1.5 hover:w-2 bg-neutral-800/80 hover:bg-cyan-500/80 cursor-col-resize h-full shrink-0 transition-colors z-30 flex items-center justify-center group"
-                        title="Drag to resize browser panel"
-                    >
-                        <div className="h-8 w-0.5 bg-neutral-600 group-hover:bg-cyan-200 rounded-full" />
+                        </footer>}
+
                     </div>
-                )}
 
-                {/* Embedded Camoufox Browser Workspace Panel */}
-                <AnimatePresence>
-                    {isBrowserPanelOpen && (
-                        <motion.aside
-                            initial={{ width: 0, opacity: 0 }}
-                            animate={{ width: `${browserPanelWidth}%`, opacity: 1 }}
-                            exit={{ width: 0, opacity: 0 }}
-                            transition={isResizingPanel ? { duration: 0 } : { type: 'spring', stiffness: 300, damping: 30 }}
-                            style={{ maxWidth: 'calc(100% - 326px)' }}
-                            className="h-full bg-neutral-950 flex flex-col overflow-hidden shrink-0 min-w-0"
+                    {/* Draggable Terminal Divider Handle */}
+                    {isTerminalOpen && (
+                        <div
+                            onMouseDown={handleStartTerminalResize}
+                            className="w-1.5 hover:w-2 bg-neutral-800/80 hover:bg-emerald-500/80 cursor-col-resize h-full shrink-0 transition-colors z-30 flex items-center justify-center group"
+                            title="Drag to resize terminal sidebar"
                         >
-                            <LiveCamoufoxPanel threadId={currentThreadId} onClose={() => setIsBrowserPanelOpen(false)} />
-                        </motion.aside>
+                            <div className="h-8 w-0.5 bg-neutral-600 group-hover:bg-emerald-200 rounded-full" />
+                        </div>
                     )}
-                </AnimatePresence>
+
+                    {/* Terminal Sidebar - real terminal look */}
+                    <AnimatePresence>
+                        {isTerminalOpen && (
+                            <motion.aside
+                                ref={terminalAsideRef}
+                                initial={{ width: 0, opacity: 0 }}
+                                animate={{ width: terminalWidthPx, opacity: 1 }}
+                                exit={{ width: 0, opacity: 0 }}
+                                transition={isResizingTerminal ? { duration: 0 } : { type: 'spring', stiffness: 300, damping: 30 }}
+                                className="bg-[#0c0c0c] border-l border-neutral-800 flex flex-col overflow-hidden shrink-0"
+                            >
+                                {/* Terminal title bar */}
+                                <div className="h-9 flex items-center justify-between px-3 bg-[#1a1a1a] border-b border-neutral-800 shrink-0">
+                                    <div className="flex items-center gap-2">
+                                        <div className="flex gap-1">
+                                            <div className="h-2 w-2 rounded-full bg-[#ff5f56]" />
+                                            <div className="h-2 w-2 rounded-full bg-[#ffbd2e]" />
+                                            <div className="h-2 w-2 rounded-full bg-[#27c93f]" />
+                                        </div>
+                                        <span className="text-[10px] font-medium text-neutral-500 ml-1.5 font-mono">Terminal</span>
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                        <button
+                                            onClick={onClearTerminal}
+                                            className="p-1 rounded text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300 transition-colors"
+                                            title="Clear Terminal"
+                                        >
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                                <path d="M3 6h18"></path>
+                                                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+                                                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+                                            </svg>
+                                        </button>
+                                        <button
+                                            onClick={onToggleTerminal}
+                                            className="p-1 rounded text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300 font-mono"
+                                        >
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                                            </svg>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                    {/* Terminal output - single scroll, raw lines */}
+                                    <div
+                                        ref={terminalScrollRef}
+                                        className="flex-1 overflow-y-auto overflow-x-auto custom-scrollbar p-3 font-mono text-[11px] leading-[1.45] text-[#d4d4d4] selection:bg-emerald-500/30"
+                                        style={{ fontFamily: "ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace" }}
+                                    >
+                                        {terminalLogs.length === 0 ? (
+                                            <div className="flex h-full items-center justify-center text-neutral-600 text-xs">
+                                                <span className="text-[#3d8b40]">$</span>
+                                                <span className="terminal-cursor w-2 h-3 bg-[#3d8b40] ml-0.5 inline-block" />
+                                            </div>
+                                        ) : (
+                                            <>
+                                                {terminalLogs.map((log, i) => (
+                                                    <div key={i} className="mb-1">
+                                                        <div className="flex items-baseline gap-1 flex-wrap">
+                                                            <span className="text-[#3d8b40] shrink-0">$</span>
+                                                            <span className="text-[#d4d4d4] break-all">{log.command || "(command)"}</span>
+                                                        </div>
+                                                        {log.stdout && (
+                                                            <pre className="mt-0 mb-0 whitespace-pre-wrap break-all text-[#d4d4d4] font-inherit text-inherit leading-[1.45]">{log.stdout}</pre>
+                                                        )}
+                                                        {log.stderr && (
+                                                            <pre className="mt-0 mb-0 whitespace-pre-wrap break-all text-[#f14c4c] font-inherit text-inherit leading-[1.45]">{log.stderr}</pre>
+                                                        )}
+                                                        {log.status === 'ok' && !log.stdout && !log.stderr && (
+                                                            <pre className="mt-0 mb-0 text-neutral-600 text-[10px]">(no output)</pre>
+                                                        )}
+                                                        {log.returncode !== undefined && (
+                                                            <span className={`text-[10px] ${log.returncode === 0 ? 'text-neutral-600' : 'text-[#f14c4c]/80'}`}>
+                                                                {" "}[exit {log.returncode}]
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                                <div className="flex items-center gap-0 mt-0.5">
+                                                    <span className="text-[#3d8b40]">$</span>
+                                                    <span className="terminal-cursor w-2 h-3 bg-[#3d8b40] ml-0.5 inline-block" />
+                                                </div>
+                                                <div ref={terminalBottomRef} className="h-0 w-0 shrink-0" aria-hidden />
+                                            </>
+                                        )}
+                                    </div>
+                            </motion.aside>
+                        )}
+                    </AnimatePresence>
+
+                    {/* Draggable Divider Handle */}
+                    {isBrowserPanelOpen && (
+                        <div
+                            onMouseDown={handleStartResize}
+                            className="w-1.5 hover:w-2 bg-neutral-800/80 hover:bg-cyan-500/80 cursor-col-resize h-full shrink-0 transition-colors z-30 flex items-center justify-center group"
+                            title="Drag to resize browser panel"
+                        >
+                            <div className="h-8 w-0.5 bg-neutral-600 group-hover:bg-cyan-200 rounded-full" />
+                        </div>
+                    )}
+
+                    {/* Embedded Camoufox Browser Workspace Panel */}
+                    <AnimatePresence>
+                        {isBrowserPanelOpen && (
+                            <motion.aside
+                                initial={{ width: 0, opacity: 0 }}
+                                animate={{ width: `${browserPanelWidth}%`, opacity: 1 }}
+                                exit={{ width: 0, opacity: 0 }}
+                                transition={isResizingPanel ? { duration: 0 } : { type: 'spring', stiffness: 300, damping: 30 }}
+                                style={{ maxWidth: 'calc(100% - 326px)' }}
+                                className="h-full bg-neutral-950 flex flex-col overflow-hidden shrink-0 min-w-0"
+                            >
+                                <LiveCamoufoxPanel threadId={currentThreadId} onClose={() => setIsBrowserPanelOpen(false)} />
+                            </motion.aside>
+                        )}
+                    </AnimatePresence>
                 </div>
             </div>
             <SubchatDrawer

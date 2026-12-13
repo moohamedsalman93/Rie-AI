@@ -3863,6 +3863,7 @@ function MainApp() {
                     onMinimize={() => getWindow().minimize()}
                     isTerminalOpen={isTerminalOpen}
                     onToggleTerminal={() => setIsTerminalOpen(!isTerminalOpen)}
+                    onCloseTerminal={() => setIsTerminalOpen(false)}
                     terminalLogs={terminalLogs}
                     apiStatus={apiStatus}
                     messagesEndRef={messagesEndRef}

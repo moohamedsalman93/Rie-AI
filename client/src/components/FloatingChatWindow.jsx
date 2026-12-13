@@ -80,9 +80,9 @@ export function FloatingChatWindow({
   onClearTerminal,
   scheduleNotifications = [],
   scheduleUnreadCount,
-  onScheduleMarkRead = () => {},
-  onScheduleMarkAllRead = () => {},
-  onScheduleOpenChat = () => {},
+  onScheduleMarkRead = () => { },
+  onScheduleMarkAllRead = () => { },
+  onScheduleOpenChat = () => { },
   availableUpdate = null,
   updateDownloaded = false,
   updateDownloading = false,
@@ -93,21 +93,21 @@ export function FloatingChatWindow({
   onInstallUpdate,
   onDismissUpdateNotification,
   isScheduleSheetOpen = false,
-  onCloseScheduleSheet = () => {},
-  onOpenScheduleSheet = () => {},
+  onCloseScheduleSheet = () => { },
+  onOpenScheduleSheet = () => { },
   friends = [],
   friendThreadMeta = {},
   activeFriendMeta = null,
-  onSelectFriendChat = () => {},
-  onStartFriendChat = () => {},
+  onSelectFriendChat = () => { },
+  onStartFriendChat = () => { },
   connectionRequests = { incoming: [], outgoing: [] },
-  onAcceptConnectionRequest = () => {},
-  onDeclineConnectionRequest = () => {},
+  onAcceptConnectionRequest = () => { },
+  onDeclineConnectionRequest = () => { },
   isFriendsQuickOpen = false,
-  onToggleFriendsQuick = () => {},
+  onToggleFriendsQuick = () => { },
   attachedKnowledge = [],
-  onAttachKnowledge = () => {},
-  onDetachKnowledge = () => {},
+  onAttachKnowledge = () => { },
+  onDetachKnowledge = () => { },
   settings = {},
   contextBreakdown = null,
   kioskOverlay = false,
@@ -117,7 +117,7 @@ export function FloatingChatWindow({
   provider,
   onSelectProvider,
   onUpdateSetting,
-  onToggleLiveVoice = () => {},
+  onToggleLiveVoice = () => { },
   voiceControls = null,
   onCancelSubAgent,
   side = "left",
@@ -308,9 +308,8 @@ export function FloatingChatWindow({
                                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                               )}
                               <span
-                                className={`relative inline-flex rounded-full h-2 w-2 ${
-                                  isOnline ? "bg-emerald-500" : "bg-neutral-600"
-                                }`}
+                                className={`relative inline-flex rounded-full h-2 w-2 ${isOnline ? "bg-emerald-500" : "bg-neutral-600"
+                                  }`}
                               />
                             </span>
                             <div className="min-w-0">
