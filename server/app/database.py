@@ -598,6 +598,22 @@ def _init_db_tables():
         "CREATE INDEX IF NOT EXISTS idx_thread_skills_thread ON thread_skills(thread_id)"
     )
 
+    # Persistent per-chat browser navigation history
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS browser_session_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            thread_id TEXT NOT NULL,
+            url TEXT NOT NULL,
+            title TEXT DEFAULT '',
+            timestamp TEXT NOT NULL
+        )
+        """
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_browser_session_history_thread ON browser_session_history(thread_id)"
+    )
+
     # Populate default skills if they don't exist by name
     import uuid
     from datetime import datetime, timezone
@@ -1657,6 +1673,7 @@ def delete_thread(thread_id: str):
             cursor.execute("DELETE FROM messages WHERE thread_id = ?", (cid,))
             cursor.execute("DELETE FROM friend_threads WHERE thread_id = ?", (cid,))
             cursor.execute("DELETE FROM thread_knowledge WHERE thread_id = ?", (cid,))
+            cursor.execute("DELETE FROM browser_session_history WHERE thread_id = ?", (cid,))
             cursor.execute("DELETE FROM threads WHERE id = ?", (cid,))
     except Exception as e:
         logging.warning("Error cleaning up child subchats for thread %s: %s", thread_id, e)
@@ -1664,6 +1681,7 @@ def delete_thread(thread_id: str):
     cursor.execute("DELETE FROM messages WHERE thread_id = ?", (thread_id,))
     cursor.execute("DELETE FROM friend_threads WHERE thread_id = ?", (thread_id,))
     cursor.execute("DELETE FROM thread_knowledge WHERE thread_id = ?", (thread_id,))
+    cursor.execute("DELETE FROM browser_session_history WHERE thread_id = ?", (thread_id,))
     cursor.execute("DELETE FROM threads WHERE id = ?", (thread_id,))
     
     conn.commit()
@@ -3632,6 +3650,120 @@ def clear_token_usage() -> bool:
         cursor.execute("DELETE FROM token_usage")
         conn.commit()
         return True
+
+
+def _ensure_browser_history_table(cursor: sqlite3.Cursor) -> None:
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS browser_session_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            thread_id TEXT NOT NULL,
+            url TEXT NOT NULL,
+            title TEXT DEFAULT '',
+            timestamp TEXT NOT NULL
+        )
+        """
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_browser_session_history_thread ON browser_session_history(thread_id)"
+    )
+
+
+def add_browser_history_entry(thread_id: str, url: str, title: Optional[str] = None, timestamp: Optional[str] = None) -> None:
+    """Persist a navigation event for a chat thread, deduplicating consecutive URLs and keeping the latest 50."""
+    clean_url = (url or "").strip()
+    if not thread_id or not clean_url or clean_url == "about:blank":
+        return
+    ts = timestamp or datetime.now(timezone.utc).isoformat()
+    clean_title = (title or clean_url).strip()
+    db_path = get_db_path()
+    with sqlite3.connect(db_path, timeout=30.0) as conn:
+        cursor = conn.cursor()
+        _ensure_browser_history_table(cursor)
+        cursor.execute(
+            "SELECT id, url, title FROM browser_session_history WHERE thread_id = ? ORDER BY id DESC LIMIT 1",
+            (thread_id,),
+        )
+        last = cursor.fetchone()
+        if last and last[1] == clean_url:
+            if clean_title and clean_title != clean_url and last[2] != clean_title:
+                cursor.execute(
+                    "UPDATE browser_session_history SET title = ? WHERE id = ?",
+                    (clean_title, last[0]),
+                )
+                conn.commit()
+            return
+        cursor.execute(
+            "INSERT INTO browser_session_history (thread_id, url, title, timestamp) VALUES (?, ?, ?, ?)",
+            (thread_id, clean_url, clean_title, ts),
+        )
+        # Keep only the latest 50 entries per chat
+        cursor.execute(
+            """
+            DELETE FROM browser_session_history
+            WHERE thread_id = ?
+              AND id NOT IN (
+                SELECT id FROM browser_session_history
+                WHERE thread_id = ?
+                ORDER BY id DESC
+                LIMIT 50
+              )
+            """,
+            (thread_id, thread_id),
+        )
+        conn.commit()
+
+
+def get_browser_history(thread_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+    """Load persisted navigation history for a chat thread (newest first)."""
+    if not thread_id:
+        return []
+    db_path = get_db_path()
+    with sqlite3.connect(db_path, timeout=30.0) as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        _ensure_browser_history_table(cursor)
+        cursor.execute(
+            """
+            SELECT url, title, timestamp
+            FROM browser_session_history
+            WHERE thread_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (thread_id, limit),
+        )
+        return [dict(r) for r in cursor.fetchall()]
+
+
+def move_or_swap_browser_history(source_thread_id: str, target_thread_id: str, swap: bool = False) -> None:
+    """Keep persisted browser history aligned when a session is moved or swapped between chats."""
+    if not source_thread_id or not target_thread_id or source_thread_id == target_thread_id:
+        return
+    temp_id = f"__swap_tmp_{source_thread_id}_{target_thread_id}__"
+    db_path = get_db_path()
+    with sqlite3.connect(db_path, timeout=30.0) as conn:
+        cursor = conn.cursor()
+        _ensure_browser_history_table(cursor)
+        if swap:
+            cursor.execute("UPDATE browser_session_history SET thread_id = ? WHERE thread_id = ?", (temp_id, target_thread_id))
+            cursor.execute("UPDATE browser_session_history SET thread_id = ? WHERE thread_id = ?", (target_thread_id, source_thread_id))
+            cursor.execute("UPDATE browser_session_history SET thread_id = ? WHERE thread_id = ?", (source_thread_id, temp_id))
+        else:
+            cursor.execute("UPDATE browser_session_history SET thread_id = ? WHERE thread_id = ?", (target_thread_id, source_thread_id))
+        conn.commit()
+
+
+def delete_browser_history(thread_id: str) -> None:
+    """Remove persisted browser history for a chat thread."""
+    if not thread_id:
+        return
+    db_path = get_db_path()
+    with sqlite3.connect(db_path, timeout=30.0) as conn:
+        cursor = conn.cursor()
+        _ensure_browser_history_table(cursor)
+        cursor.execute("DELETE FROM browser_session_history WHERE thread_id = ?", (thread_id,))
+        conn.commit()
 
 
 

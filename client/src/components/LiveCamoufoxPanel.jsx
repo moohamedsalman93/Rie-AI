@@ -19,11 +19,15 @@ import {
   FileText,
   Sparkles,
   Clipboard,
-  MoreVertical
+  MoreVertical,
+  History,
+  ArrowLeftRight
 } from 'lucide-react';
 import {
   performBrowserAction,
   getBrowserActiveSession,
+  getBrowserSessions,
+  reassignBrowserSession,
   getBrowserProfiles,
   getBrowserCookieSources,
   importLocalBrowserCookies,
@@ -31,7 +35,7 @@ import {
   API_BASE_URL
 } from '../services/chatApi';
 
-export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
+export function LiveCamoufoxPanel({ threadId = null, onClose, isEmbedded = true }) {
   const [hasFrame, setHasFrame] = useState(false);
   const [isActive, setIsActive] = useState(false);
   const [urlInput, setUrlInput] = useState('');
@@ -71,7 +75,41 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
   currentUrlRef.current = currentUrl;
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [allSessions, setAllSessions] = useState([]);
+  const [sessionHistory, setSessionHistory] = useState([]);
+  const [isSwitchingSession, setIsSwitchingSession] = useState(false);
   const menuRef = useRef(null);
+
+  const refreshSessionsAndHistory = () => {
+    getBrowserSessions()
+      .then((res) => {
+        if (Array.isArray(res?.sessions)) {
+          setAllSessions(res.sessions);
+        }
+      })
+      .catch((err) => console.debug('Failed to list browser sessions:', err));
+
+    getBrowserActiveSession(threadId)
+      .then((data) => {
+        if (data?.active) {
+          setIsActive(true);
+          if (data.url) {
+            setCurrentUrl(data.url);
+            setUrlInput(data.url);
+          }
+          if (data.title) setCurrentTitle(data.title);
+          if (data.headless === false) setIsNativeMode(true);
+        }
+        setSessionHistory(Array.isArray(data?.history) ? data.history : []);
+      })
+      .catch((err) => console.debug('Failed to refresh active session:', err));
+  };
+
+  // Refresh session list & history whenever the overflow menu opens
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    refreshSessionsAndHistory();
+  }, [isMenuOpen, threadId]);
 
   // Close menu on click outside or Escape key
   useEffect(() => {
@@ -94,16 +132,8 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
     };
   }, [isMenuOpen]);
 
-  // Fetch registered browser profiles, sources, and check active session status
+  // Load cookie sources once on mount
   useEffect(() => {
-    getBrowserProfiles()
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setProfiles(data);
-        }
-      })
-      .catch((err) => console.error('Failed to load profiles:', err));
-
     getBrowserCookieSources()
       .then((data) => {
         if (data?.sources && Array.isArray(data.sources)) {
@@ -111,9 +141,22 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
         }
       })
       .catch((err) => console.error('Failed to load cookie sources:', err));
+  }, []);
 
-    getBrowserActiveSession()
+  // Re-sync active session status whenever the active chat changes
+  useEffect(() => {
+    let cancelled = false;
+    setIsActive(false);
+    setHasFrame(false);
+    setCurrentUrl('');
+    setUrlInput('');
+    setCurrentTitle('');
+    setIsNativeMode(false);
+    setStatusMessage('');
+
+    getBrowserActiveSession(threadId)
       .then((data) => {
+        if (cancelled) return;
         if (data?.active) {
           setIsActive(true);
           if (data.url) {
@@ -121,12 +164,16 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
             setUrlInput(data.url);
           }
           if (data.title) setCurrentTitle(data.title);
-          if (data.profile) setSelectedProfile(data.profile);
           if (data.headless === false) setIsNativeMode(true);
         }
+        setSessionHistory(Array.isArray(data?.history) ? data.history : []);
       })
       .catch((err) => console.error('Failed to check active session status:', err));
-  }, []);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [threadId]);
 
   // Adaptive ResizeObserver to sync Playwright viewport size with physical screen pixels (HiDPI)
   useEffect(() => {
@@ -167,7 +214,8 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
 
     const connectWebSocket = () => {
       const wsBase = API_BASE_URL.replace(/^http/, 'ws');
-      const wsUrl = `${wsBase}/api/browser/stream`;
+      const query = threadId ? `?thread_id=${encodeURIComponent(threadId)}` : '';
+      const wsUrl = `${wsBase}/api/browser/stream${query}`;
 
       try {
         ws = new WebSocket(wsUrl);
@@ -272,7 +320,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
         wsRef.current.close();
       }
     };
-  }, []);
+  }, [threadId]);
 
   const handleNavigate = async (e) => {
     if (e) e.preventDefault();
@@ -289,7 +337,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ action: 'navigate', url: targetUrl }));
       } else {
-        await performBrowserAction('navigate', { url: targetUrl });
+        await performBrowserAction('navigate', { url: targetUrl }, threadId);
       }
     } catch (err) {
       console.error('Failed to navigate:', err);
@@ -305,7 +353,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ action: 'back' }));
       } else {
-        await performBrowserAction('back', {});
+        await performBrowserAction('back', {}, threadId);
       }
     } catch (err) {
       console.error('Failed to navigate back:', err);
@@ -320,7 +368,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ action: 'forward' }));
       } else {
-        await performBrowserAction('forward', {});
+        await performBrowserAction('forward', {}, threadId);
       }
     } catch (err) {
       console.error('Failed to navigate forward:', err);
@@ -383,11 +431,10 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
     }
   };
 
-  const handleOpenSession = async (headless = true, overrideProfile = null) => {
-    const profToUse = overrideProfile || selectedProfile;
+  const handleOpenSession = async (headless = true) => {
     setIsNavigating(true);
     setIsNativeMode(!headless);
-    setStatusMessage(headless ? `Launching Camoufox (${profToUse})...` : `Opening 60 FPS window (${profToUse})...`);
+    setStatusMessage(headless ? 'Launching Camoufox for this chat...' : 'Opening 60 FPS window for this chat...');
 
     const stageTimer1 = setTimeout(() => {
       setStatusMessage('Initializing anti-detect browser fingerprint...');
@@ -398,7 +445,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
 
     try {
       const targetUrl = urlInput || 'https://google.com';
-      await performBrowserAction('open', { url: targetUrl, profile: profToUse, headless });
+      await performBrowserAction('open', { url: targetUrl, headless }, threadId);
       setIsActive(true);
       if (headless) {
         setStatusMessage('Connecting live display stream...');
@@ -417,14 +464,13 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
     }
   };
 
-  const handleToggleMode = async (headless, overrideProfile = null) => {
-    const profToUse = overrideProfile || selectedProfile;
+  const handleToggleMode = async (headless) => {
     setIsNavigating(true);
     setIsNativeMode(!headless);
     setStatusMessage(headless ? 'Docking into in-app workspace...' : 'Opening 60 FPS native Firefox desktop window...');
     try {
       const targetUrl = urlInput || currentUrl || 'https://google.com';
-      await performBrowserAction('open', { url: targetUrl, profile: profToUse, headless });
+      await performBrowserAction('open', { url: targetUrl, headless }, threadId);
       setIsActive(true);
       if (headless) {
         setStatusMessage('Connecting live display stream...');
@@ -466,7 +512,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
         y: actualY
       }));
     } else {
-      performBrowserAction('click', { x: actualX, y: actualY });
+      performBrowserAction('click', { x: actualX, y: actualY }, threadId);
     }
   };
 
@@ -559,11 +605,11 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
         {/* Address Bar */}
         <form
           onSubmit={handleNavigate}
-          className="flex-1 flex items-center gap-2 bg-neutral-950 border border-neutral-800 rounded-xl px-2.5 py-1 text-xs text-neutral-200 focus-within:border-neutral-700 transition-colors shadow-inner"
+          className="flex-1 min-w-0 flex items-center gap-2 bg-neutral-950 border border-neutral-800 rounded-xl px-2.5 py-1 text-xs text-neutral-200 focus-within:border-neutral-700 transition-colors shadow-inner"
         >
           <div
             className="flex items-center gap-1 shrink-0 cursor-default"
-            title={`Camoufox Anti-Detect Browser • Active Profile: ${selectedProfile}`}
+            title="Camoufox Anti-Detect Browser • Isolated session for this chat (shared logins)"
           >
             <ShieldCheck size={13} className="text-emerald-400/90" />
           </div>
@@ -572,7 +618,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="Search or enter web address..."
-            className="w-full bg-transparent outline-none text-xs text-neutral-200 placeholder-neutral-600"
+            className="w-full min-w-0 bg-transparent outline-none text-xs text-neutral-200 placeholder-neutral-600"
           />
           {isNativeMode && (
             <span className="shrink-0 px-2 py-0.5 text-[10px] font-medium bg-neutral-800 text-neutral-400 rounded-md border border-neutral-700/60 hidden sm:inline">
@@ -654,34 +700,118 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
                   </div>
                 </div>
 
-                {/* 2. Persistent Profile Selector */}
-                <div className="p-1.5 space-y-1">
+                {/* 2. Per-Chat Session Switcher & History */}
+                <div className="p-1.5 space-y-2">
                   <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-500 px-1 py-0.5">
-                    <span>Active Profile</span>
+                    <span>Chat Session</span>
                     <span className="text-[10px] text-emerald-400 font-normal flex items-center gap-1">
-                      <ShieldCheck size={10} /> Stealth Mode
+                      <ShieldCheck size={10} /> Shared Logins
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 px-2.5 py-1.5 bg-neutral-950/70 rounded-xl border border-neutral-800/70">
-                    <User size={13} className="text-emerald-400 shrink-0" />
-                    <select
-                      value={selectedProfile}
-                      onChange={(e) => {
-                        const newProf = e.target.value;
-                        setSelectedProfile(newProf);
-                        if (isActive) {
-                          handleOpenSession(!isNativeMode, newProf);
-                        }
-                      }}
-                      className="bg-transparent text-neutral-200 text-xs outline-none cursor-pointer border-none py-0 pl-0 pr-1 w-full font-medium"
-                      title="Active Persistent Browser Profile"
-                    >
-                      {profiles.map((p) => (
-                        <option key={p.id} value={p.id} className="bg-neutral-900 text-neutral-200">
-                          {p.name || p.id}
-                        </option>
-                      ))}
-                    </select>
+
+                  {/* Force-switch / attach another chat's browser session to this chat */}
+                  {allSessions.filter((s) => s.thread_id !== (threadId || '__default__')).length > 0 && (
+                    <div className="space-y-1 px-1">
+                      <div className="flex items-center gap-1 text-[10px] text-neutral-400 font-medium">
+                        <ArrowLeftRight size={10} className="text-sky-400" />
+                        <span>Attach Different Session</span>
+                      </div>
+                      <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                        {allSessions
+                          .filter((s) => s.thread_id !== (threadId || '__default__'))
+                          .map((s) => (
+                            <button
+                              key={s.thread_id}
+                              type="button"
+                              disabled={isSwitchingSession}
+                              onClick={async () => {
+                                setIsSwitchingSession(true);
+                                try {
+                                  const targetTid = threadId || '__default__';
+                                  const res = await reassignBrowserSession(s.thread_id, targetTid);
+                                  const info = res?.session;
+                                  if (info?.active) {
+                                    setIsActive(true);
+                                    setCurrentUrl(info.url || '');
+                                    setUrlInput(info.url || '');
+                                    setCurrentTitle(info.title || '');
+                                    setSessionHistory(Array.isArray(info.history) ? info.history : []);
+                                    setIsNativeMode(info.headless === false);
+                                  }
+                                  setIsMenuOpen(false);
+                                } catch (err) {
+                                  console.error('Failed to switch session:', err);
+                                  setStatusMessage('Failed to attach session.');
+                                } finally {
+                                  setIsSwitchingSession(false);
+                                }
+                              }}
+                              className="w-full text-left px-2 py-1.5 rounded-lg bg-neutral-950/80 hover:bg-neutral-800 border border-neutral-800/80 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-medium text-neutral-200 truncate">
+                                  {s.title || s.url || 'Untitled Page'}
+                                </span>
+                                <span className="text-[9px] font-mono text-sky-400 shrink-0">
+                                  Use
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-neutral-500 truncate">
+                                {s.url || 'about:blank'}
+                              </div>
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Per-session navigation history */}
+                  <div className="space-y-1 px-1">
+                    <div className="flex items-center justify-between text-[10px] text-neutral-400 font-medium">
+                      <span className="flex items-center gap-1">
+                        <History size={10} className="text-neutral-400" />
+                        <span>Session History</span>
+                      </span>
+                      <span className="text-[10px] text-neutral-600">{sessionHistory.length}</span>
+                    </div>
+                    {sessionHistory.length === 0 ? (
+                      <p className="text-[10px] text-neutral-500 leading-snug">
+                        Visited URLs for this chat will appear here.
+                      </p>
+                    ) : (
+                      <div className="space-y-0.5 max-h-28 overflow-y-auto pr-0.5">
+                        {sessionHistory.slice(0, 12).map((h, idx) => (
+                          <button
+                            key={`${h.url}-${idx}`}
+                            type="button"
+                            onClick={async () => {
+                              setUrlInput(h.url);
+                              setIsMenuOpen(false);
+                              if (!isActive) {
+                                setIsNavigating(true);
+                                try {
+                                  await performBrowserAction('open', { url: h.url, headless: !isNativeMode }, threadId);
+                                  setIsActive(true);
+                                } finally {
+                                  setIsNavigating(false);
+                                }
+                              } else if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                                wsRef.current.send(JSON.stringify({ action: 'navigate', url: h.url }));
+                              } else {
+                                performBrowserAction('navigate', { url: h.url }, threadId);
+                              }
+                            }}
+                            className="w-full text-left px-2 py-1 rounded-md hover:bg-neutral-800/80 transition-colors cursor-pointer"
+                            title={h.url}
+                          >
+                            <div className="text-[11px] text-neutral-300 truncate">
+                              {h.title && h.title !== h.url ? h.title : h.url}
+                            </div>
+                            <div className="text-[9px] text-neutral-500 truncate">{h.url}</div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -792,7 +922,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
                       onClick={async () => {
                         setIsMenuOpen(false);
                         try {
-                          await performBrowserAction('close');
+                          await performBrowserAction('close', {}, threadId);
                         } catch (e) {
                           console.error('Failed to close browser session:', e);
                         }
@@ -1102,7 +1232,7 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
               type="button"
               onClick={async () => {
                 try {
-                  await performBrowserAction('close');
+                  await performBrowserAction('close', {}, threadId);
                 } catch (e) {
                   console.error('Failed to close session:', e);
                 }
@@ -1124,33 +1254,13 @@ export function LiveCamoufoxPanel({ onClose, isEmbedded = true }) {
             <div>
               <h3 className="text-sm font-semibold text-neutral-200">Camoufox Live Browser Workspace</h3>
               <p className="text-xs text-neutral-400 mt-1">
-                Open a stealth Camoufox session to visually watch and interact live with AI browsing tasks.
+                Each chat gets its own isolated browser session automatically while sharing your saved logins.
               </p>
               {statusMessage && (
                 <p className="text-xs text-amber-400/90 font-medium mt-2">
                   {statusMessage}
                 </p>
               )}
-            </div>
-
-            <div className="w-full bg-neutral-900/80 border border-neutral-800 rounded-xl p-3 text-left space-y-1.5">
-              <label className="text-[11px] font-medium text-neutral-300 flex items-center justify-between">
-                <span className="flex items-center gap-1.5">
-                  <User size={12} className="text-emerald-400" /> Choose Profile:
-                </span>
-                <span className="text-[10px] font-mono text-neutral-500">({selectedProfile})</span>
-              </label>
-              <select
-                value={selectedProfile}
-                onChange={(e) => setSelectedProfile(e.target.value)}
-                className="w-full px-3 py-1.5 bg-neutral-950 border border-neutral-800 rounded-lg text-xs text-neutral-200 focus:outline-none focus:border-neutral-700 font-medium cursor-pointer"
-              >
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id} className="bg-neutral-900 text-neutral-200">
-                    {p.name || p.id} ({p.id})
-                  </option>
-                ))}
-              </select>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-2.5 w-full">

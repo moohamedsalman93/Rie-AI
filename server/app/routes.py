@@ -532,6 +532,19 @@ async def chat_cancel(data: CancelRequest):
         return {"status": "ignored", "message": f"No active run found for thread {data.thread_id}"}
 
 
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_live_job_endpoint(job_id: str):
+    """
+    Cancel a running live voice subagent job by job_id.
+    """
+    from app.job_manager import job_manager
+    job_cancelled = job_manager.cancel_job(job_id)
+    agent_cancelled = await agent_manager.cancel_run(f"voice_subagent_{job_id}")
+    if job_cancelled or agent_cancelled:
+        return {"status": "success", "job_id": job_id, "cancelled": True}
+    return {"status": "ignored", "job_id": job_id, "cancelled": False}
+
+
 @router.get("/chat/threads/{thread_id}/context")
 async def get_thread_context_endpoint(thread_id: str):
     """
@@ -914,6 +927,8 @@ async def get_settings():
         agent_orchestration_mode=settings.AGENT_ORCHESTRATION_MODE,
         hitl_enabled=settings.HITL_ENABLED,
         hitl_mode=settings.HITL_MODE,
+        summarization_trigger_tokens=settings.SUMMARIZATION_TRIGGER_TOKENS,
+        summarization_keep_messages=settings.SUMMARIZATION_KEEP_MESSAGES,
         
         langsmith_tracing=settings.LANGSMITH_TRACING,
         langsmith_api_key=mask_key(settings.LANGSMITH_API_KEY),
@@ -991,6 +1006,7 @@ async def update_settings(data: SettingsUpdate):
         "AZURE_FOUNDRY_MODEL", "AZURE_FOUNDRY_BASE_URL", "AZURE_FOUNDRY_ENDPOINT",
         "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL", "GLM_MODEL", "GLM_BASE_URL",
         "MCP_SERVERS", "WINDOW_MODE", "CHAT_MODE", "CODING_MODE", "SPEED_MODE", "AGENT_ORCHESTRATION_MODE", "HITL_ENABLED", "HITL_MODE",
+        "SUMMARIZATION_TRIGGER_TOKENS", "SUMMARIZATION_KEEP_MESSAGES",
         "LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT", "LANGSMITH_ENDPOINT",
         "GEMINI_LIVE_VOICE", "WAKE_WORD_ENABLED", "SHARE_LOCATION", "EXCLUDE_FROM_CAPTURE", "CAPTURE_SCREEN_AS_TEXT", "FLOATING_CHAT_OPACITY", "SHOW_BUBBLE", "RIE_ACCESS_TOKEN",
 
@@ -1039,6 +1055,28 @@ async def update_settings(data: SettingsUpdate):
         if mode not in {"disable", "always", "let_decide"}:
             raise HTTPException(status_code=400, detail="HITL_MODE must be 'disable', 'always' or 'let_decide'")
         value_to_store = mode
+    elif data.key == "SUMMARIZATION_TRIGGER_TOKENS":
+        try:
+            val = int(float(data.value))
+            if val < 1000:
+                raise ValueError()
+            value_to_store = str(val)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400,
+                detail="SUMMARIZATION_TRIGGER_TOKENS must be an integer >= 1000",
+            )
+    elif data.key == "SUMMARIZATION_KEEP_MESSAGES":
+        try:
+            val = int(float(data.value))
+            if val < 1:
+                raise ValueError()
+            value_to_store = str(val)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400,
+                detail="SUMMARIZATION_KEEP_MESSAGES must be an integer >= 1",
+            )
     elif data.key == "WEB_SEARCH_PROVIDER":
         provider = (data.value or "").strip().lower()
         if provider not in {"tavily", "brave", "duckduckgo"}:
@@ -1930,13 +1968,24 @@ async def delete_all_history():
     except Exception as e:
         logging.error(f"Failed to cancel scheduler tasks: {e}")
     await run_in_threadpool(clear_all_history)
+    try:
+        from app.browser.service import browser_service
+        for s in list(browser_service.list_active_sessions()):
+            await browser_service.close_browser(thread_id=s["thread_id"])
+    except Exception as e:
+        logging.debug(f"Failed to close browser sessions on clear_all_history: {e}")
     return {"status": "success"}
 
 
 @router.delete("/history/{thread_id}")
 async def delete_history_thread(thread_id: str):
-    """Delete a thread"""
+    """Delete a thread and close its isolated browser session if active."""
     await run_in_threadpool(delete_thread, thread_id)
+    try:
+        from app.browser.service import browser_service
+        await browser_service.close_browser(thread_id=thread_id)
+    except Exception as e:
+        logging.debug(f"Failed to close browser session for deleted thread '{thread_id}': {e}")
     return {"status": "success"}
 
 

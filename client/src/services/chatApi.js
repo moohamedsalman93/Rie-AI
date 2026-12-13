@@ -386,6 +386,22 @@ export async function cancelChat(threadId) {
 }
 
 /**
+ * Cancel a running live voice subagent job (fallback when WebSocket is closed)
+ */
+export async function cancelLiveJob(jobId) {
+  if (!jobId) return { status: "ignored", cancelled: false };
+  const response = await fetch(`${API_BASE_URL}/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+    headers: getHeaders(),
+  });
+
+  if (!response.ok) {
+    await throwHttpError(response, "Failed to cancel subagent job");
+  }
+  return response.json();
+}
+
+/**
  * Get current settings (always masked)
  * @returns {Promise<Object>}
  */
@@ -1158,6 +1174,18 @@ export async function listScheduledTasks() {
   return response.json();
 }
 
+export async function updateScheduledTask(jobId, payload) {
+  const response = await fetch(`${API_BASE_URL}/scheduler/tasks/${encodeURIComponent(jobId)}`, {
+    method: "PATCH",
+    headers: getHeaders(),
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    await throwHttpError(response, "Failed to update scheduled task");
+  }
+  return response.json();
+}
+
 export async function cancelScheduledTask(jobId) {
   const response = await fetch(`${API_BASE_URL}/scheduler/tasks/${encodeURIComponent(jobId)}`, {
     method: "DELETE",
@@ -1309,19 +1337,42 @@ export async function deleteBrowserBinary() {
   return response.json();
 }
 
-export async function getBrowserActiveSession() {
-  const response = await fetch(`${API_BASE_URL}/api/browser/active_session`, {
+export async function getBrowserActiveSession(threadId = null) {
+  const query = threadId ? `?thread_id=${encodeURIComponent(threadId)}` : "";
+  const response = await fetch(`${API_BASE_URL}/api/browser/active_session${query}`, {
     headers: getHeaders(),
   });
   if (!response.ok) await throwHttpError(response, "Failed to get active browser session");
   return response.json();
 }
 
-export async function performBrowserAction(action, payload = {}) {
+export async function getBrowserSessions() {
+  const response = await fetch(`${API_BASE_URL}/api/browser/sessions`, {
+    headers: getHeaders(),
+  });
+  if (!response.ok) await throwHttpError(response, "Failed to list active browser sessions");
+  return response.json();
+}
+
+export async function reassignBrowserSession(sourceThreadId, targetThreadId) {
+  const response = await fetch(`${API_BASE_URL}/api/browser/sessions/reassign`, {
+    method: "POST",
+    headers: getHeaders(),
+    body: JSON.stringify({
+      source_thread_id: sourceThreadId,
+      target_thread_id: targetThreadId,
+    }),
+  });
+  if (!response.ok) await throwHttpError(response, "Failed to reassign browser session");
+  return response.json();
+}
+
+export async function performBrowserAction(action, payload = {}, threadId = null) {
+  const body = threadId ? { action, thread_id: threadId, ...payload } : { action, ...payload };
   const response = await fetch(`${API_BASE_URL}/api/browser/action`, {
     method: "POST",
     headers: getHeaders(),
-    body: JSON.stringify({ action, ...payload }),
+    body: JSON.stringify(body),
   });
   if (!response.ok) await throwHttpError(response, `Failed to perform browser action: ${action}`);
   return response.json();

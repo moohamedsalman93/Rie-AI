@@ -127,6 +127,41 @@ class TestLiveToolDispatcher(unittest.IsolatedAsyncioTestCase):
             cancel_res = await self.dispatch("cancel_subagent", {"job_id": jid})
             self.assertIn("successfully cancelled", cancel_res)
 
+    async def test_cancel_prevents_overwrite_by_complete_or_fail(self):
+        from app.job_manager import job_manager
+        job = job_manager.create_job(task="Long running task", mode="background")
+        self.assertTrue(job_manager.cancel_job(job.job_id))
+        self.assertEqual(job.status, "cancelled")
+        self.assertIsNone(job_manager.complete_job(job.job_id, "late result"))
+        self.assertEqual(job.status, "cancelled")
+        self.assertIsNone(job_manager.fail_job(job.job_id, "late error"))
+        self.assertEqual(job.status, "cancelled")
+
+    async def test_cancel_subagent_foreground_task(self):
+        import asyncio
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def slow_subagent(job, notify_callback=None, client_ws=None):
+            started.set()
+            try:
+                await asyncio.sleep(30)
+                return "should not complete"
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        with patch.object(self.dispatcher, "_run_subagent", side_effect=slow_subagent):
+            fg_task = asyncio.create_task(
+                self.dispatch("spawn_subagent", {"task": "Slow foreground task", "mode": "foreground"})
+            )
+            await started.wait()
+            cancel_res = await self.dispatch("cancel_subagent", {})
+            self.assertIn("successfully cancelled", cancel_res)
+            fg_result = await asyncio.wait_for(fg_task, timeout=2.0)
+            self.assertIn("cancelled", fg_result.lower())
+            self.assertTrue(cancelled.is_set())
+
     async def test_disconnect_session_dispatches_cleanly(self):
         ws_mock = AsyncMock()
         context = {"websocket": ws_mock}

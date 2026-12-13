@@ -92,6 +92,10 @@ class JobManager:
         job = self._jobs.get(job_id)
         if not job:
             return None
+        if job.status == "cancelled":
+            self._active_tasks.pop(job_id, None)
+            logger.info(f"[JobManager] Skipping completion for already-cancelled job '{job_id}'.")
+            return None
         job.status = "completed"
         job.result = result
         job.finished_at = datetime.now(timezone.utc).isoformat()
@@ -103,6 +107,10 @@ class JobManager:
     def fail_job(self, job_id: str, error: str) -> Optional[JobRecord]:
         job = self._jobs.get(job_id)
         if not job:
+            return None
+        if job.status == "cancelled":
+            self._active_tasks.pop(job_id, None)
+            logger.info(f"[JobManager] Skipping failure update for already-cancelled job '{job_id}'.")
             return None
         job.status = "failed"
         job.error = error
@@ -119,9 +127,12 @@ class JobManager:
         job = self._jobs.get(job_id)
         if not job:
             return False
-        job.status = "cancelled"
-        job.finished_at = datetime.now(timezone.utc).isoformat()
-        self.add_event(job_id, "Agent job cancelled")
+        if job.status in ("completed", "failed"):
+            return False
+        if job.status != "cancelled":
+            job.status = "cancelled"
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+            self.add_event(job_id, "Agent job cancelled")
         task_handle = self._active_tasks.pop(job_id, None)
         if task_handle and not task_handle.done():
             task_handle.cancel()

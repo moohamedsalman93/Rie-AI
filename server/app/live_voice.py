@@ -172,9 +172,55 @@ async def get_last_work_topic() -> Optional[str]:
     return None
 
 
+def format_thread_history_for_live(
+    messages: Optional[list],
+    max_messages: int = 30,
+    max_chars: int = 12000,
+    max_msg_chars: int = 1500,
+) -> str:
+    """Format persisted thread messages into a compact chronological transcript for Gemini Live."""
+    if not messages:
+        return ""
+
+    entries = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role") or "").strip().lower()
+        if role not in ("user", "assistant"):
+            continue
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            continue
+        if len(content) > max_msg_chars:
+            content = content[:max_msg_chars].rstrip() + "..."
+        label = "User" if role == "user" else "Assistant"
+        entries.append(f"{label}: {content}")
+
+    if not entries:
+        return ""
+
+    recent = entries[-max_messages:]
+    selected = []
+    total_chars = 0
+    for entry in reversed(recent):
+        entry_len = len(entry) + (1 if selected else 0)
+        if selected and total_chars + entry_len > max_chars:
+            break
+        if not selected and len(entry) > max_chars:
+            selected.append(entry[:max_chars].rstrip() + "...")
+            break
+        selected.append(entry)
+        total_chars += entry_len
+
+    selected.reverse()
+    return "\n".join(selected)
+
+
 async def build_dynamic_greeting_prompt(
     client_local_datetime_iso: Optional[str] = None,
     client_timezone: Optional[str] = None,
+    is_resuming: bool = False,
 ) -> str:
     """
     Constructs a spontaneous, highly personalized opening turn prompt for Gemini Live.
@@ -182,6 +228,14 @@ async def build_dynamic_greeting_prompt(
     so every greeting sounds fresh, dynamic, and like a true intelligent personal agent.
     """
     user_name = resolve_user_name()
+    if is_resuming:
+        return (
+            f"The user {user_name} just reconnected to live voice on this existing conversation thread. "
+            f"Welcome him back naturally in 1 very brief sentence (maximum 12 words) indicating you remember the conversation and are ready to continue "
+            f"(e.g., 'I'm back, {user_name}—ready to pick up where we left off.', "
+            f"'Welcome back, boss! Where were we?', or 'Back with you! Want to continue or switch gears?'). "
+            f"CRITICAL: Do NOT re-introduce yourself or act like this is a brand-new conversation."
+        )
     last_work = await get_last_work_topic()
 
     hour = None
@@ -288,6 +342,7 @@ def build_live_system_instruction(
     client_latitude: Optional[float] = None,
     client_longitude: Optional[float] = None,
     client_location_accuracy_m: Optional[float] = None,
+    conversation_history: Optional[str] = None,
 ) -> str:
     """Builds the comprehensive system instruction for Gemini Live, including location if enabled."""
     from app.agent import _client_device_system_content
@@ -341,9 +396,17 @@ def build_live_system_instruction(
         "   - IMMEDIATELY invoke the `disconnect_session` tool. This will cleanly close the live voice call and return you to sleep, where the user can wake you up again anytime by saying 'Hey Rie'."
     )
 
+    sections = [base_prompt]
     if device_context:
-        return f"{base_prompt}\n\n## USER CONTEXT & ENVIRONMENT:\n{device_context}"
-    return base_prompt
+        sections.append(f"## USER CONTEXT & ENVIRONMENT:\n{device_context}")
+    if conversation_history:
+        sections.append(
+            "## CONVERSATION HISTORY (RESUMING THIS THREAD):\n"
+            "You are resuming an ongoing conversation on this same thread after voice mode was disconnected and restarted.\n"
+            "Continue naturally from the prior messages below. Remember everything discussed and never act like this is a brand-new chat:\n"
+            f"{conversation_history}"
+        )
+    return "\n\n".join(sections)
 
 
 @router.websocket("/ws/voice-live")
@@ -386,6 +449,22 @@ async def gemini_live_voice_websocket(
     # Normalize voice
     valid_voice_names = {v["id"] for v in AVAILABLE_LIVE_VOICES}
     selected_voice = voice if voice in valid_voice_names else "Aoede"
+
+    # Load prior conversation history so reconnecting voice mode continues the same thread
+    conversation_history = ""
+    if thread_id:
+        try:
+            history_messages = await asyncio.to_thread(get_thread_messages, thread_id)
+            conversation_history = format_thread_history_for_live(history_messages)
+            if conversation_history:
+                logger.info(
+                    "[LiveVoice] Resuming thread '%s' with %d persisted message(s) (%d chars).",
+                    thread_id,
+                    len(history_messages),
+                    len(conversation_history),
+                )
+        except Exception as hist_err:
+            logger.warning("[LiveVoice] Failed loading conversation history for thread '%s': %s", thread_id, hist_err)
 
     target_url = f"{GEMINI_LIVE_WS_URL}?key={google_api_key}"
     logger.info(f"[LiveVoice] Connecting to Gemini Live API with voice '{selected_voice}', thread='{thread_id}'...")
@@ -436,6 +515,7 @@ async def gemini_live_voice_websocket(
                                     client_latitude=client_latitude,
                                     client_longitude=client_longitude,
                                     client_location_accuracy_m=client_location_accuracy_m,
+                                    conversation_history=conversation_history or None,
                                 )
                             }
                         ]
@@ -467,6 +547,7 @@ async def gemini_live_voice_websocket(
                 greeting_prompt = await build_dynamic_greeting_prompt(
                     client_local_datetime_iso=client_local_datetime_iso,
                     client_timezone=client_timezone,
+                    is_resuming=bool(conversation_history),
                 )
                 greeting_message = {
                     "clientContent": {
@@ -702,6 +783,12 @@ async def gemini_live_voice_websocket(
                                     job_id = running_jobs[0].job_id
                             if job_id:
                                 success = job_manager.cancel_job(job_id)
+                                try:
+                                    from app.agent import agent_manager
+                                    agent_cancelled = await agent_manager.cancel_run(f"voice_subagent_{job_id}")
+                                    success = success or agent_cancelled
+                                except Exception as cancel_err:
+                                    logger.debug(f"[LiveVoice] Could not cancel agent run for '{job_id}': {cancel_err}")
                                 logger.info(f"[LiveVoice] UI cancelled subagent job '{job_id}': success={success}")
                                 await websocket.send_json({
                                     "type": "job_status",

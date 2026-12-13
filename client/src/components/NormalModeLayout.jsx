@@ -317,6 +317,7 @@ export function NormalModeLayout({
     const isNewChat = !messages || messages.length === 0;
 
     const chatContainerRef = useRef(null);
+    const workspaceContainerRef = useRef(null);
     const [chatPanelWidthPx, setChatPanelWidthPx] = useState(800);
 
     useEffect(() => {
@@ -343,15 +344,17 @@ export function NormalModeLayout({
         if (!isResizingPanel) return;
 
         const handleMouseMove = (e) => {
-            const windowWidth = window.innerWidth;
+            const containerRect = workspaceContainerRef.current?.getBoundingClientRect();
+            const containerWidth = containerRect ? containerRect.width : window.innerWidth;
+            const containerRight = containerRect ? containerRect.right : window.innerWidth;
             const mouseX = e.clientX;
-            const minChatWidthPx = 380;
+            const minChatWidthPx = 320;
             const minBrowserWidthPx = 320;
 
-            let maxBrowserPercent = Math.max(20, ((windowWidth - minChatWidthPx) / windowWidth) * 100);
-            let minBrowserPercent = Math.min(80, (minBrowserWidthPx / windowWidth) * 100);
+            let maxBrowserPercent = Math.max(20, ((containerWidth - minChatWidthPx - 6) / containerWidth) * 100);
+            let minBrowserPercent = Math.min(80, (minBrowserWidthPx / containerWidth) * 100);
 
-            let newPercent = ((windowWidth - mouseX) / windowWidth) * 100;
+            let newPercent = ((containerRight - mouseX) / containerWidth) * 100;
             if (newPercent < minBrowserPercent) newPercent = minBrowserPercent;
             if (newPercent > maxBrowserPercent) newPercent = maxBrowserPercent;
             setBrowserPanelWidth(newPercent);
@@ -391,9 +394,11 @@ export function NormalModeLayout({
         };
     }, []);
 
-    const sidebarWidth = isFullWindow ? 320 : 240;
-    const COLLAPSED_SIDEBAR_WIDTH = 48;
-    const currentSidebarWidth = isSidebarCollapsed ? COLLAPSED_SIDEBAR_WIDTH : sidebarWidth;
+    const PRIMARY_RAIL_WIDTH = 48;
+    const secondarySidebarWidth = isFullWindow ? 272 : 224;
+    const currentSidebarWidth = isSidebarCollapsed
+        ? PRIMARY_RAIL_WIDTH
+        : PRIMARY_RAIL_WIDTH + secondarySidebarWidth;
 
     useEffect(() => {
         if (!currentThreadId) {
@@ -559,13 +564,12 @@ export function NormalModeLayout({
 
             {/* Main Content */}
             <div className="flex flex-1 min-h-0 overflow-hidden">
-                {/* Sidebar */}
+                {/* Primary + Secondary Sidebar */}
                 <motion.aside
                     initial={false}
                     animate={{ width: currentSidebarWidth }}
                     transition={{ type: 'spring', stiffness: 300, damping: 30 }}
                     className="flex flex-col shrink-0 overflow-hidden h-full z-20"
-                    style={{ width: currentSidebarWidth }}
                 >
                     <HistorySidebar
                         isOpen={!isSidebarCollapsed}
@@ -590,11 +594,12 @@ export function NormalModeLayout({
                     />
                 </motion.aside>
 
+                {/* Split Workspace: Chat Area + Browser Panel */}
+                <div ref={workspaceContainerRef} className="flex flex-1 min-w-0 min-h-0 h-full overflow-hidden">
                 {/* Chat Area */}
                 <div
                     ref={chatContainerRef}
-                    style={isBrowserPanelOpen ? { width: `${100 - browserPanelWidth}%` } : undefined}
-                    className={`flex flex-col min-w-[380px] bg-neutral-950 relative ${isBrowserPanelOpen ? "shrink-0 border-r border-neutral-800/80" : "flex-1"}`}
+                    className={`flex flex-1 flex-col min-w-[320px] bg-neutral-950 relative ${isBrowserPanelOpen ? "border-r border-neutral-800/80" : ""}`}
                 >
                     {/* Messenger Direct Header */}
                     {activeFriendMeta?.isFriendChat && (
@@ -1303,13 +1308,14 @@ export function NormalModeLayout({
                             animate={{ width: `${browserPanelWidth}%`, opacity: 1 }}
                             exit={{ width: 0, opacity: 0 }}
                             transition={isResizingPanel ? { duration: 0 } : { type: 'spring', stiffness: 300, damping: 30 }}
-                            style={{ width: `${browserPanelWidth}%` }}
-                            className="h-full bg-neutral-950 flex flex-col overflow-hidden shrink-0"
+                            style={{ maxWidth: 'calc(100% - 326px)' }}
+                            className="h-full bg-neutral-950 flex flex-col overflow-hidden shrink-0 min-w-0"
                         >
-                            <LiveCamoufoxPanel onClose={() => setIsBrowserPanelOpen(false)} />
+                            <LiveCamoufoxPanel threadId={currentThreadId} onClose={() => setIsBrowserPanelOpen(false)} />
                         </motion.aside>
                     )}
                 </AnimatePresence>
+                </div>
             </div>
             <SubchatDrawer
                 isOpen={isSubchatDrawerOpen}

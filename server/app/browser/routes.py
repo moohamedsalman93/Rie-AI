@@ -239,28 +239,45 @@ class BrowserActionPayload(BaseModel):
     width: Optional[int] = None
     height: Optional[int] = None
     profile: Optional[str] = None
+    thread_id: Optional[str] = None
 
 
 @router.get("/active_session")
-async def get_active_session_info():
-    """Get active session details for live UI workspace."""
-    has_session = browser_service.has_active_session()
-    ctx = browser_service.context if has_session else None
-    return {
-        "active": has_session,
-        "state": browser_service.state.value if hasattr(browser_service.state, 'value') else str(browser_service.state),
-        "url": ctx.current_url if ctx else None,
-        "title": ctx.current_title if ctx else None,
-        "interaction_mode": ctx.interaction_mode.value if ctx and hasattr(ctx.interaction_mode, 'value') else "desktop",
-        "profile": getattr(browser_service._session, "profile", None) if has_session and browser_service._session else None,
-        "headless": getattr(browser_service.provider, "_headless", True) if has_session and hasattr(browser_service.provider, "_headless") else True,
-    }
+async def get_active_session_info(thread_id: Optional[str] = None):
+    """Get active session details for a chat thread's live UI workspace."""
+    return browser_service.get_session_info(thread_id=thread_id)
+
+
+@router.get("/sessions")
+async def list_browser_sessions():
+    """List all active per-chat browser sessions including navigation history."""
+    return {"sessions": browser_service.list_active_sessions()}
+
+
+class ReassignSessionPayload(BaseModel):
+    source_thread_id: str = Field(..., description="Thread ID whose browser session should be moved/swapped")
+    target_thread_id: str = Field(..., description="Destination chat thread ID")
+
+
+@router.post("/sessions/reassign")
+async def reassign_browser_session(payload: ReassignSessionPayload):
+    """Force-attach (move or swap) an active browser session onto another chat."""
+    try:
+        info = await browser_service.reassign_session(
+            source_thread_id=payload.source_thread_id,
+            target_thread_id=payload.target_thread_id,
+        )
+        return {"success": True, "session": info}
+    except Exception as e:
+        logger.error(f"Failed to reassign browser session: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/action")
 async def perform_browser_action(payload: BrowserActionPayload):
-    """Perform a direct user action on the browser session."""
+    """Perform a direct user action on the specified chat's browser session."""
     act = payload.action.lower()
+    tid = payload.thread_id
     try:
         if act == "open":
             is_headless = getattr(payload, "headless", None)
@@ -268,33 +285,33 @@ async def perform_browser_action(payload: BrowserActionPayload):
                 is_headless = True
             res = await browser_service.open_browser(
                 url=payload.url or "https://google.com",
-                profile=payload.profile or "default",
                 headless=is_headless,
+                thread_id=tid,
             )
             return {"success": res.success, "message": res.message, "url": res.url}
         elif act == "navigate":
-            res = await browser_service.navigate(url=payload.url or "https://google.com")
+            res = await browser_service.navigate(url=payload.url or "https://google.com", thread_id=tid)
             return {"success": res.success, "message": res.message, "url": res.url}
         elif act == "click":
-            res = await browser_service.click_at_coords(x=payload.x or 0, y=payload.y or 0)
+            res = await browser_service.click_at_coords(x=payload.x or 0, y=payload.y or 0, thread_id=tid)
             return {"success": res.success, "message": res.message, "url": res.url}
         elif act == "type":
-            res = await browser_service.send_keyboard_input(text=payload.text or "")
+            res = await browser_service.send_keyboard_input(text=payload.text or "", thread_id=tid)
             return {"success": res.success, "message": res.message}
         elif act == "scroll":
-            res = await browser_service.scroll_page(delta_x=payload.delta_x or 0, delta_y=payload.delta_y or 0)
+            res = await browser_service.scroll_page(delta_x=payload.delta_x or 0, delta_y=payload.delta_y or 0, thread_id=tid)
             return {"success": res.success, "message": res.message}
         elif act == "resize_viewport":
-            res = await browser_service.resize_viewport(width=payload.width or 1280, height=payload.height or 720)
+            res = await browser_service.resize_viewport(width=payload.width or 1280, height=payload.height or 720, thread_id=tid)
             return {"success": res.success, "message": res.message}
         elif act == "back":
-            res = await browser_service.go_back()
+            res = await browser_service.go_back(thread_id=tid)
             return {"success": res.success, "message": res.message, "url": res.url}
         elif act == "forward":
-            res = await browser_service.go_forward()
+            res = await browser_service.go_forward(thread_id=tid)
             return {"success": res.success, "message": res.message, "url": res.url}
         elif act == "close":
-            res = await browser_service.close_browser()
+            res = await browser_service.close_browser(thread_id=tid)
             return {"success": res.success, "message": res.message}
         else:
             raise HTTPException(status_code=400, detail=f"Unknown action: {act}")
@@ -304,11 +321,11 @@ async def perform_browser_action(payload: BrowserActionPayload):
 
 
 @router.websocket("/stream")
-async def browser_stream_websocket(websocket: WebSocket):
-    """WebSocket endpoint to stream live Camoufox screenshots with high FPS and event-driven responsiveness."""
+async def browser_stream_websocket(websocket: WebSocket, thread_id: Optional[str] = None):
+    """WebSocket endpoint to stream live Camoufox screenshots for a specific chat thread."""
     await websocket.accept()
-    logger.info("WebSocket browser stream client connected.")
-    
+    logger.info(f"WebSocket browser stream client connected (thread_id={thread_id}).")
+
     immediate_frame_trigger = asyncio.Event()
 
     async def frame_sender():
@@ -317,13 +334,13 @@ async def browser_stream_websocket(websocket: WebSocket):
         last_active = None
         try:
             while True:
-                has_session = browser_service.has_active_session()
+                has_session = browser_service.has_active_session(thread_id=thread_id)
                 if has_session:
                     try:
-                        ctx = browser_service.context
+                        ctx = browser_service.get_context(thread_id=thread_id)
                         current_url = ctx.current_url if ctx else None
                         current_title = ctx.current_title if ctx else None
-                        
+
                         # Send metadata packet if URL, title, or active status changed
                         if current_url != last_url or current_title != last_title or last_active is not True:
                             last_url = current_url
@@ -341,6 +358,7 @@ async def browser_stream_websocket(websocket: WebSocket):
                             full_page=False,
                             format="jpeg",
                             quality=88,
+                            thread_id=thread_id,
                         )
                         if screenshot_bytes:
                             await websocket.send_bytes(screenshot_bytes)
@@ -366,9 +384,9 @@ async def browser_stream_websocket(websocket: WebSocket):
                             await websocket.send_json({"type": "status", "active": False})
                         except Exception:
                             break
-                
+
                 # Adaptive frame delay: ~15 FPS (0.065s) when active, 0.4s when idle, instant wake on user interaction
-                frame_delay = 0.065 if browser_service.has_active_session() else 0.4
+                frame_delay = 0.065 if browser_service.has_active_session(thread_id=thread_id) else 0.4
                 try:
                     await asyncio.wait_for(immediate_frame_trigger.wait(), timeout=frame_delay)
                     immediate_frame_trigger.clear()
@@ -386,35 +404,35 @@ async def browser_stream_websocket(websocket: WebSocket):
             data = await websocket.receive_json()
             act = data.get("action")
             try:
-                # If no session is active yet, safely ignore UI interaction/resize actions
-                if not browser_service.has_active_session():
+                # If no session is active yet for this chat, safely ignore UI interaction/resize actions
+                if not browser_service.has_active_session(thread_id=thread_id):
                     if act in ("resize_viewport", "click", "type", "scroll", "back", "forward"):
-                        logger.debug(f"Ignoring websocket action '{act}' because no browser session is active yet.")
+                        logger.debug(f"Ignoring websocket action '{act}' because no browser session is active for thread '{thread_id}'.")
                         continue
 
                 if act == "click" and "x" in data and "y" in data:
-                    await browser_service.click_at_coords(int(data["x"]), int(data["y"]))
+                    await browser_service.click_at_coords(int(data["x"]), int(data["y"]), thread_id=thread_id)
                     immediate_frame_trigger.set()
                 elif act == "type" and "text" in data:
-                    await browser_service.send_keyboard_input(str(data["text"]))
+                    await browser_service.send_keyboard_input(str(data["text"]), thread_id=thread_id)
                     immediate_frame_trigger.set()
                 elif act == "scroll":
-                    await browser_service.scroll_page(int(data.get("deltaX", 0)), int(data.get("deltaY", 0)))
+                    await browser_service.scroll_page(int(data.get("deltaX", 0)), int(data.get("deltaY", 0)), thread_id=thread_id)
                     immediate_frame_trigger.set()
                 elif act == "navigate" and "url" in data:
-                    await browser_service.navigate(str(data["url"]))
+                    await browser_service.navigate(str(data["url"]), thread_id=thread_id)
                     immediate_frame_trigger.set()
                 elif act == "resize_viewport" and "width" in data and "height" in data:
-                    await browser_service.resize_viewport(int(data["width"]), int(data["height"]))
+                    await browser_service.resize_viewport(int(data["width"]), int(data["height"]), thread_id=thread_id)
                     immediate_frame_trigger.set()
                 elif act == "back":
-                    await browser_service.go_back()
+                    await browser_service.go_back(thread_id=thread_id)
                     immediate_frame_trigger.set()
                 elif act == "forward":
-                    await browser_service.go_forward()
+                    await browser_service.go_forward(thread_id=thread_id)
                     immediate_frame_trigger.set()
                 elif act == "close":
-                    await browser_service.close_browser()
+                    await browser_service.close_browser(thread_id=thread_id)
                     immediate_frame_trigger.set()
             except Exception as act_err:
                 logger.warning(f"Error executing browser websocket action '{act}': {act_err}")

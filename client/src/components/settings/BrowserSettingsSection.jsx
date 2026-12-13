@@ -16,13 +16,15 @@ import {
   EyeOff,
   Sparkles,
   Trash2,
-  Play
+  Play,
+  History,
+  ChevronDown,
+  ChevronUp,
+  X
 } from "lucide-react";
 import {
   getBrowserStatus,
-  getBrowserProfiles,
-  createBrowserProfile,
-  deleteBrowserProfile,
+  getBrowserSessions,
   fetchBrowserBinary,
   deleteBrowserBinary,
   performBrowserAction,
@@ -37,15 +39,12 @@ export default function BrowserSettingsSection() {
     return localStorage.getItem("rie_camofox_headless_mode") || "auto";
   });
   const [status, setStatus] = useState(null);
-  const [profiles, setProfiles] = useState([]);
+  const [sessions, setSessions] = useState([]);
+  const [expandedSessionId, setExpandedSessionId] = useState(null);
+  const [closingThreadId, setClosingThreadId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [fetchingBinary, setFetchingBinary] = useState(false);
-  const [newProfileId, setNewProfileId] = useState("");
-  const [newProfileName, setNewProfileName] = useState("");
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [deletingProfileId, setDeletingProfileId] = useState(null);
-  const [launchingProfileId, setLaunchingProfileId] = useState(null);
   const [deletingBinary, setDeletingBinary] = useState(false);
   const [error, setError] = useState(null);
 
@@ -53,12 +52,12 @@ export default function BrowserSettingsSection() {
     try {
       setLoading(true);
       setError(null);
-      const [statusData, profilesData] = await Promise.all([
+      const [statusData, sessionsData] = await Promise.all([
         getBrowserStatus(),
-        getBrowserProfiles(),
+        getBrowserSessions().catch(() => ({ sessions: [] })),
       ]);
       setStatus(statusData);
-      setProfiles(profilesData);
+      setSessions(Array.isArray(sessionsData?.sessions) ? sessionsData.sessions : []);
       if (statusData?.headless_mode) {
         setHeadlessMode(statusData.headless_mode);
         localStorage.setItem("rie_camofox_headless_mode", statusData.headless_mode);
@@ -148,55 +147,6 @@ export default function BrowserSettingsSection() {
     }
   };
 
-  const handleCreateProfile = async (e) => {
-    e.preventDefault();
-    if (!newProfileId.trim()) return;
-    try {
-      setActionLoading(true);
-      setError(null);
-      await createBrowserProfile(newProfileId, newProfileName);
-      setNewProfileId("");
-      setNewProfileName("");
-      setShowCreateModal(false);
-      await fetchBrowserData();
-    } catch (err) {
-      setError(err.message || "Failed to create profile.");
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleDeleteProfile = async (profileId) => {
-    if (!profileId || profileId === "default") return;
-    if (!window.confirm(`Are you sure you want to delete profile '${profileId}'? This will permanently remove its saved cookies, session data, and directory.`)) {
-      return;
-    }
-    try {
-      setDeletingProfileId(profileId);
-      setError(null);
-      await deleteBrowserProfile(profileId);
-      await fetchBrowserData();
-    } catch (err) {
-      setError(err.message || `Failed to delete profile '${profileId}'.`);
-    } finally {
-      setDeletingProfileId(null);
-    }
-  };
-
-  const handleLaunchProfile = async (profileId) => {
-    try {
-      setLaunchingProfileId(profileId);
-      setError(null);
-      await performBrowserAction("open", { url: "https://google.com", profile: profileId, headless: false });
-      window.dispatchEvent(new CustomEvent("rie_open_browser_panel", { detail: { profile: profileId } }));
-      await fetchBrowserData();
-    } catch (err) {
-      setError(err.message || `Failed to launch profile '${profileId}'.`);
-    } finally {
-      setLaunchingProfileId(null);
-    }
-  };
-
   const isBinaryAvailable = status?.browser_binary?.available;
   const isBinaryBundled = status?.browser_binary?.bundled;
   const isFetching = fetchingBinary || status?.is_fetching;
@@ -211,8 +161,8 @@ export default function BrowserSettingsSection() {
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-base font-medium text-neutral-100 flex items-center gap-2">
-            <Globe className="w-4 h-4 text-neutral-400" /> Browser Engine &amp; Profiles
-            <InfoTooltip text="Choose your preferred browser engine for web tasks and automation." />
+            <Globe className="w-4 h-4 text-neutral-400" /> Browser Engine &amp; Sessions
+            <InfoTooltip text="Choose your preferred browser engine and inspect active per-chat browser sessions." />
           </h3>
         </div>
         {engineChoice === "camoufox" && (
@@ -400,122 +350,116 @@ export default function BrowserSettingsSection() {
             </div>
           </div>
 
-          {/* Profiles Card */}
+          {/* Active Chat Browser Sessions Card */}
           <div className="bg-neutral-900/40 border border-neutral-800/80 rounded-xl p-4 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h4 className="font-medium text-xs text-neutral-200">Persistent Browser Profiles</h4>
+                <h4 className="font-medium text-xs text-neutral-200">Active Chat Browser Sessions</h4>
                 <p className="text-[11px] text-neutral-400 mt-0.5">
-                  Isolated user identities containing cookies, localStorage, and login sessions.
+                  Each chat automatically gets its own isolated browser tab while sharing login cookies.
                 </p>
               </div>
               <button
-                onClick={() => setShowCreateModal(true)}
-                className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 text-xs font-medium rounded-lg flex items-center gap-1.5 transition-colors"
+                type="button"
+                onClick={fetchBrowserData}
+                disabled={loading}
+                className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 text-xs font-medium rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50"
               >
-                <Plus className="w-3.5 h-3.5" /> New Profile
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
               </button>
             </div>
 
-            <div className="divide-y divide-slate-800/60">
-              {profiles.length === 0 ? (
-                <div className="py-4 text-center text-xs text-neutral-500">
-                  No custom browser profiles created yet.
+            <div className="divide-y divide-neutral-800/70">
+              {sessions.length === 0 ? (
+                <div className="py-5 text-center text-xs text-neutral-500">
+                  No active chat browser sessions right now. Open a URL in any chat or ask the agent to browse.
                 </div>
               ) : (
-                profiles.map((prof) => (
-                  <div key={prof.id} className="py-2.5 flex items-center justify-between">
-                    <div>
-                      <span className="font-medium text-xs text-neutral-200">{prof.name || prof.id}</span>
-                      <span className="ml-2 text-[11px] font-mono text-neutral-400">({prof.id})</span>
-                      <div className="text-[11px] text-neutral-500 mt-0.5">
-                        Last used: {prof.last_used_at ? new Date(prof.last_used_at).toLocaleString() : "Never"}
+                sessions.map((sess) => {
+                  const isExpanded = expandedSessionId === sess.thread_id;
+                  const historyItems = Array.isArray(sess.history) ? sess.history : [];
+                  return (
+                    <div key={sess.thread_id} className="py-3 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-medium text-xs text-neutral-200 truncate">
+                              {sess.title || sess.url || "Untitled Page"}
+                            </span>
+                            <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-neutral-800 text-neutral-400 border border-neutral-700">
+                              chat: {sess.thread_id === "__default__" ? "default" : sess.thread_id.slice(0, 8)}
+                            </span>
+                            <span className="px-1.5 py-0.5 text-[10px] rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                              {sess.headless ? "In-App" : "Native"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-neutral-500 truncate mt-0.5">
+                            {sess.url || "about:blank"}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedSessionId(isExpanded ? null : sess.thread_id)}
+                            className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border border-neutral-700 flex items-center gap-1 transition-colors"
+                            title="Toggle navigation history"
+                          >
+                            <History className="w-3 h-3" />
+                            <span>{sess.history_count || 0}</span>
+                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={closingThreadId === sess.thread_id}
+                            onClick={async () => {
+                              setClosingThreadId(sess.thread_id);
+                              try {
+                                await performBrowserAction("close", {}, sess.thread_id);
+                                await fetchBrowserData();
+                              } catch (err) {
+                                setError(err.message || "Failed to close browser session.");
+                              } finally {
+                                setClosingThreadId(null);
+                              }
+                            }}
+                            className="p-1.5 text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors border border-transparent hover:border-rose-500/20 disabled:opacity-50"
+                            title="Close this chat's browser session"
+                          >
+                            {closingThreadId === sess.thread_id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                            ) : (
+                              <X className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleLaunchProfile(prof.id)}
-                        disabled={launchingProfileId === prof.id || !isBinaryAvailable}
-                        className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                        title={isBinaryAvailable ? `Launch browser session with profile '${prof.id}'` : "Download browser binary first"}
-                      >
-                        {launchingProfileId === prof.id ? (
-                          <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
-                        ) : (
-                          <Play className="w-3 h-3 text-emerald-400" />
-                        )}
-                        Launch
-                      </button>
-                      <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-neutral-800 text-neutral-300 border border-neutral-700">
-                        {prof.provider}
-                      </span>
-                      {prof.id !== "default" && (
-                        <button
-                          onClick={() => handleDeleteProfile(prof.id)}
-                          disabled={deletingProfileId === prof.id}
-                          className="p-1.5 text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors border border-transparent hover:border-rose-500/20 disabled:opacity-50"
-                          title={`Delete profile '${prof.id}'`}
-                        >
-                          {deletingProfileId === prof.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+
+                      {isExpanded && (
+                        <div className="pl-3 pr-2 py-2 bg-neutral-950/70 border border-neutral-800/70 rounded-lg space-y-1 max-h-40 overflow-y-auto">
+                          {historyItems.length === 0 ? (
+                            <p className="text-[11px] text-neutral-500">No navigation history recorded yet.</p>
                           ) : (
-                            <Trash2 className="w-3.5 h-3.5" />
+                            historyItems.map((h, idx) => (
+                              <div key={`${h.url}-${idx}`} className="flex items-center justify-between gap-2 text-[11px] py-0.5">
+                                <span className="text-neutral-300 truncate" title={h.url}>
+                                  {h.title && h.title !== h.url ? `${h.title} — ` : ""}
+                                  <span className="text-neutral-500">{h.url}</span>
+                                </span>
+                                <span className="text-[10px] text-neutral-600 shrink-0">
+                                  {h.timestamp ? new Date(h.timestamp).toLocaleTimeString() : ""}
+                                </span>
+                              </div>
+                            ))
                           )}
-                        </button>
+                        </div>
                       )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Create Profile Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 w-full max-w-md space-y-4 shadow-xl">
-            <h4 className="text-sm font-medium text-neutral-100">Create Persistent Profile</h4>
-            <form onSubmit={handleCreateProfile} className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-neutral-300 mb-1">Profile Identifier (ID)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. work or research"
-                  value={newProfileId}
-                  onChange={(e) => setNewProfileId(e.target.value)}
-                  className="w-full px-3 py-2 bg-neutral-950 border border-neutral-800 rounded-lg text-neutral-200 text-xs focus:outline-none focus:border-neutral-600"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-neutral-300 mb-1">Display Name (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Work Profile"
-                  value={newProfileName}
-                  onChange={(e) => setNewProfileName(e.target.value)}
-                  className="w-full px-3 py-2 bg-neutral-950 border border-neutral-800 rounded-lg text-neutral-200 text-xs focus:outline-none focus:border-neutral-600"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-3.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-medium rounded-lg transition-colors border border-neutral-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="px-3.5 py-1.5 bg-neutral-700 hover:bg-neutral-600 text-neutral-100 text-xs font-medium rounded-lg transition-colors"
-                >
-                  Create Profile
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

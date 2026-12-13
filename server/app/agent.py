@@ -3149,6 +3149,7 @@ class AgentManager:
         if not llm:
             raise RuntimeError("Agent not configured. Please check your API keys and try again.")
 
+        from app.config import settings as _peer_settings
         system_prompt = self._peer_system_prompt(receive_profile)
         middleware_stack = [
             ToolNeedMiddleware(),
@@ -3157,8 +3158,8 @@ class AgentManager:
                 model=llm,
                 # Keep the retained tail comfortably below the trigger so
                 # tool-heavy agent loops do not re-summarize on every model call.
-                trigger=("tokens", 16000),
-                keep=("messages", 10),
+                trigger=("tokens", _peer_settings.SUMMARIZATION_TRIGGER_TOKENS),
+                keep=("messages", _peer_settings.SUMMARIZATION_KEEP_MESSAGES),
                 summary_prompt="""Summarize the conversation history. 
                             1. EXPLICITLY preserve all file paths (e.g., /src/main.py).
                             2. EXPLICITLY preserve class names and function names.
@@ -4306,6 +4307,7 @@ class AgentManager:
                         )
                     )
             
+            from app.config import settings as _settings
             middleware_stack.append(
                 SummarizationMiddleware(
                     # Reuse the configured model so summarization works consistently
@@ -4314,8 +4316,8 @@ class AgentManager:
                     # Tool calls and their results are separate messages. Keeping
                     # 20 made the retained tail large enough to immediately cross
                     # the old 8k trigger again during multi-step agent runs.
-                    trigger=("tokens", 16000),
-                    keep=("messages", 10),
+                    trigger=("tokens", _settings.SUMMARIZATION_TRIGGER_TOKENS),
+                    keep=("messages", _settings.SUMMARIZATION_KEEP_MESSAGES),
                     summary_prompt="""Summarize the conversation history. 
                             1. EXPLICITLY preserve all file paths (e.g., /src/main.py).
                             2. EXPLICITLY preserve class names and function names.
@@ -4328,7 +4330,6 @@ class AgentManager:
             )
 
             # Human‑in‑the‑Loop middleware based on settings
-            from app.config import settings as _settings
             hitl_mode = _settings.HITL_MODE
             interrupt_on = {}
             

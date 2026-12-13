@@ -7,7 +7,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { listen } from "@tauri-apps/api/event";
 
 import { motion, AnimatePresence, animate } from "framer-motion";
-import { checkApiHealth, getSettings, updateSetting, getThreadMessages, getHistory, streamChat, streamFriendChat, cancelFriendStream, getScreenshot, getDesktopText, cancelChat, setAppToken, resumeChat, getScheduleNotifications, markScheduleNotificationRead, markAllScheduleNotificationsRead, getFriends, getConnectionRequests, acceptConnectionRequest, declineConnectionRequest, getFriendApproval, approveFriendForThread, deleteThread, forkThread, clearAllHistory, getThreadContext } from "./services/chatApi";
+import { checkApiHealth, getSettings, updateSetting, getThreadMessages, getHistory, streamChat, streamFriendChat, cancelFriendStream, getScreenshot, getDesktopText, cancelChat, cancelLiveJob, setAppToken, resumeChat, getScheduleNotifications, markScheduleNotificationRead, markAllScheduleNotificationsRead, getFriends, getConnectionRequests, acceptConnectionRequest, declineConnectionRequest, getFriendApproval, approveFriendForThread, deleteThread, forkThread, clearAllHistory, getThreadContext } from "./services/chatApi";
 import { sliceMessagesForBranch, messagesToForkPayloads } from "./utils/branchUtils";
 import { setShareLocationEnabled, prefetchClientLocation } from "./utils/locationUtils";
 import { isTauri } from "./utils/tauriNative";
@@ -549,10 +549,31 @@ function MainApp() {
   }, []);
 
   const handleCancelLiveJob = useCallback((jobId) => {
-    if (liveSessionRef.current) {
-      liveSessionRef.current.cancelJob(jobId);
+    const sentOverWs = Boolean(liveSessionRef.current?.cancelJob(jobId));
+    if (!sentOverWs && jobId) {
+      cancelLiveJob(jobId).catch((err) => console.error("Failed to cancel subagent job via HTTP:", err));
+      const tid = threadIdRef.current || activeThreadId;
+      const cancelEvent = {
+        type: "job_status",
+        job_id: jobId,
+        status: "cancelled",
+        result: "Subagent execution was cancelled by user.",
+      };
+      if (tid) {
+        setSessions((prev) => ({
+          ...prev,
+          [tid]: upsertVoiceJobMessage(prev[tid] || [], cancelEvent),
+        }));
+      }
+      setLiveVoiceActivity((items) =>
+        upsertVoiceActivity(items, {
+          id: jobId,
+          status: "cancelled",
+          type: "tool",
+        })
+      );
     }
-  }, []);
+  }, [activeThreadId]);
 
   const stopSpeech = handleStopLiveVoice;
 

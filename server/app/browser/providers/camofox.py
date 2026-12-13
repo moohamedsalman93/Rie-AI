@@ -122,10 +122,48 @@ class CamoFoxProvider(BrowserProvider):
         self._page = None                 # Active Playwright Page
         self._pages: Dict[str, Any] = {}  # tab_id → Page
         self._ref_map: Dict[str, Any] = {}  # ref-N → Locator (current generation)
+        self._session_pages: Dict[str, Any] = {}  # session_id → Page (per-chat isolated page)
+        self._session_ref_maps: Dict[str, Dict[str, Any]] = {}  # session_id → ref_map
         self._session_id: Optional[str] = None
         self._persistent = False
         self._initialized = False
+        self._headless: Optional[bool] = None
         self._thread_runner = ProactorThreadRunner()
+        self._loop_lock: Optional[asyncio.Lock] = None
+        self._loop_lock_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def _get_loop_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._loop_lock is None or self._loop_lock_loop is not loop:
+            self._loop_lock = asyncio.Lock()
+            self._loop_lock_loop = loop
+        return self._loop_lock
+
+    async def _run_with_session(self, session_id: str, coro_factory):
+        """Bind self._page and self._ref_map to session_id safely under a per-loop lock."""
+        async with self._get_loop_lock():
+            page = self._session_pages.get(session_id)
+            if page is not None:
+                self._page = page
+                self._ref_map = self._session_ref_maps.setdefault(session_id, {})
+            elif session_id in self._session_pages or not self._session_pages:
+                # Fallback for legacy single-page calls when no per-session mapping exists
+                pass
+            else:
+                self._page = None
+                self._ref_map = {}
+            try:
+                return await coro_factory()
+            finally:
+                if session_id in self._session_pages:
+                    self._session_ref_maps[session_id] = self._ref_map
+                    if self._page is not None:
+                        self._session_pages[session_id] = self._page
+
+    async def _dispatch_session(self, session_id: str, coro_factory):
+        if _is_proactor_loop():
+            return await self._run_with_session(session_id, coro_factory)
+        return await self._thread_runner.run(lambda: self._run_with_session(session_id, coro_factory))
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -163,6 +201,33 @@ class CamoFoxProvider(BrowserProvider):
         prof_id = profile or "default"
         profile_dir = str(profile_manager.get_profile_dir(prof_id))
         profile_manager.touch_profile(prof_id)
+
+        # Reuse the shared browser context if already running so all chats share login cookies
+        # while each chat gets its own isolated Page/tab and ref_map.
+        if self._context is not None and not getattr(self._context, "is_closed", lambda: False)():
+            try:
+                page = await self._context.new_page()
+                session_id = f"camofox-{uuid.uuid4().hex[:8]}"
+                tab_id = f"tab-{id(page)}"
+                self._pages[tab_id] = page
+                self._session_pages[session_id] = page
+                self._session_ref_maps[session_id] = {}
+                self._page = page
+                self._ref_map = self._session_ref_maps[session_id]
+                self._session_id = session_id
+
+                logger.info(f"CamoFox per-chat page created in shared context: {session_id} (active_sessions={len(self._session_pages)})")
+                return BrowserSession(
+                    session_id=session_id,
+                    provider_name="camofox",
+                    profile=prof_id,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                    active_url=page.url if page.url != "about:blank" else None,
+                    active_tab_id=tab_id,
+                )
+            except Exception as reuse_err:
+                logger.warning(f"Failed to reuse existing Camoufox context, relaunching: {reuse_err}")
+                await self._cleanup()
 
         # Resolve headless mode strictly respecting user's configured setting
         from app.config import settings
@@ -243,7 +308,9 @@ class CamoFoxProvider(BrowserProvider):
             self._session_id = f"camofox-{uuid.uuid4().hex[:8]}"
             tab_id = f"tab-{id(self._page)}"
             self._pages = {tab_id: self._page}
-            self._ref_map = {}
+            self._session_pages[self._session_id] = self._page
+            self._session_ref_maps[self._session_id] = {}
+            self._ref_map = self._session_ref_maps[self._session_id]
 
             logger.info(f"CamoFox session created: {self._session_id} (profile={prof_id}, persistent={self._persistent})")
 
@@ -263,18 +330,40 @@ class CamoFoxProvider(BrowserProvider):
             raise ProviderUnavailableError(f"Failed to launch Camoufox: {err_detail}") from e
 
     async def close_session(self, session_id: str) -> bool:
-        """Close the Camoufox browser session."""
+        """Close a single chat's page, tearing down the browser only when no sessions remain."""
         if _is_proactor_loop():
             return await self._impl_close_session(session_id)
         res = await self._thread_runner.run(lambda: self._impl_close_session(session_id))
-        self._thread_runner.stop()
+        if not self._session_pages and self._context is None:
+            self._thread_runner.stop()
         return res
 
     async def _impl_close_session(self, session_id: str) -> bool:
         try:
-            await self._cleanup()
-            logger.info(f"CamoFox session closed: {session_id}")
-            return True
+            async with self._get_loop_lock():
+                page = self._session_pages.pop(session_id, None)
+                self._session_ref_maps.pop(session_id, None)
+
+                # If other chats still have active pages in the shared context, close only this page
+                if self._session_pages:
+                    if page is not None:
+                        try:
+                            if not getattr(page, "is_closed", lambda: False)():
+                                await page.close()
+                        except Exception as e:
+                            logger.debug(f"Error closing page for session {session_id}: {e}")
+                        self._pages = {tid: p for tid, p in self._pages.items() if p is not page}
+                    # Point fallback active page at one of the remaining sessions
+                    next_sid, next_page = next(iter(self._session_pages.items()))
+                    self._page = next_page
+                    self._ref_map = self._session_ref_maps.setdefault(next_sid, {})
+                    self._session_id = next_sid
+                    logger.info(f"CamoFox per-chat page closed: {session_id} (remaining={len(self._session_pages)})")
+                    return True
+
+                await self._cleanup()
+                logger.info(f"CamoFox session closed (all pages gone): {session_id}")
+                return True
         except Exception as e:
             logger.warning(f"Error closing CamoFox session: {e}")
             return True
@@ -283,6 +372,8 @@ class CamoFoxProvider(BrowserProvider):
         """Tear down all Playwright/Camoufox resources."""
         self._ref_map = {}
         self._pages = {}
+        self._session_pages = {}
+        self._session_ref_maps = {}
         # Exit the Camoufox context manager BEFORE nulling references,
         # so __aexit__ can still access browser/context/page for graceful shutdown.
         if self._camoufox_cm:
@@ -302,9 +393,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def navigate(self, session_id: str, url: str) -> ActionResult:
         """Navigate current page to URL."""
-        if _is_proactor_loop():
-            return await self._impl_navigate(session_id, url)
-        return await self._thread_runner.run(lambda: self._impl_navigate(session_id, url))
+        return await self._dispatch_session(session_id, lambda: self._impl_navigate(session_id, url))
 
     async def _impl_navigate(self, session_id: str, url: str) -> ActionResult:
         self._require_page()
@@ -334,9 +423,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def snapshot(self, session_id: str, interactive_only: bool = True) -> Snapshot:
         """Build accessibility snapshot and populate ref_map with Locators."""
-        if _is_proactor_loop():
-            return await self._impl_snapshot(session_id, interactive_only)
-        return await self._thread_runner.run(lambda: self._impl_snapshot(session_id, interactive_only))
+        return await self._dispatch_session(session_id, lambda: self._impl_snapshot(session_id, interactive_only))
 
     async def _impl_snapshot(self, session_id: str, interactive_only: bool = True) -> Snapshot:
         self._require_page()
@@ -564,9 +651,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def click(self, session_id: str, target: str) -> ActionResult:
         """Click an element by ref or text."""
-        if _is_proactor_loop():
-            return await self._impl_click(session_id, target)
-        return await self._thread_runner.run(lambda: self._impl_click(session_id, target))
+        return await self._dispatch_session(session_id, lambda: self._impl_click(session_id, target))
 
     async def _impl_click(self, session_id: str, target: str) -> ActionResult:
         self._require_page()
@@ -641,9 +726,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def type_text(self, session_id: str, target: str, text: str, clear_first: bool = True) -> ActionResult:
         """Type text into an element."""
-        if _is_proactor_loop():
-            return await self._impl_type_text(session_id, target, text, clear_first)
-        return await self._thread_runner.run(lambda: self._impl_type_text(session_id, target, text, clear_first))
+        return await self._dispatch_session(session_id, lambda: self._impl_type_text(session_id, target, text, clear_first))
 
     async def _impl_type_text(self, session_id: str, target: str, text: str, clear_first: bool = True) -> ActionResult:
         self._require_page()
@@ -738,9 +821,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def scroll(self, session_id: str, direction: str = "down", amount: int = 500) -> ActionResult:
         """Scroll the page."""
-        if _is_proactor_loop():
-            return await self._impl_scroll(session_id, direction, amount)
-        return await self._thread_runner.run(lambda: self._impl_scroll(session_id, direction, amount))
+        return await self._dispatch_session(session_id, lambda: self._impl_scroll(session_id, direction, amount))
 
     async def _impl_scroll(self, session_id: str, direction: str = "down", amount: int = 500) -> ActionResult:
         self._require_page()
@@ -772,9 +853,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def manage_tabs(self, session_id: str, action: str, tab_id: Optional[str] = None) -> ActionResult:
         """List, switch, or close tabs."""
-        if _is_proactor_loop():
-            return await self._impl_manage_tabs(session_id, action, tab_id)
-        return await self._thread_runner.run(lambda: self._impl_manage_tabs(session_id, action, tab_id))
+        return await self._dispatch_session(session_id, lambda: self._impl_manage_tabs(session_id, action, tab_id))
 
     async def _impl_manage_tabs(self, session_id: str, action: str, tab_id: Optional[str] = None) -> ActionResult:
         self._require_page()
@@ -816,9 +895,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def resize_viewport(self, session_id: str, width: int, height: int) -> ActionResult:
         """Resize active page viewport dynamically."""
-        if _is_proactor_loop():
-            return await self._impl_resize_viewport(session_id, width, height)
-        return await self._thread_runner.run(lambda: self._impl_resize_viewport(session_id, width, height))
+        return await self._dispatch_session(session_id, lambda: self._impl_resize_viewport(session_id, width, height))
 
     async def _impl_resize_viewport(self, session_id: str, width: int, height: int) -> ActionResult:
         self._require_page()
@@ -837,9 +914,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def go_back(self, session_id: str) -> ActionResult:
         """Navigate back in history."""
-        if _is_proactor_loop():
-            return await self._impl_go_back(session_id)
-        return await self._thread_runner.run(lambda: self._impl_go_back(session_id))
+        return await self._dispatch_session(session_id, lambda: self._impl_go_back(session_id))
 
     async def _impl_go_back(self, session_id: str) -> ActionResult:
         self._require_page()
@@ -857,9 +932,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def go_forward(self, session_id: str) -> ActionResult:
         """Navigate forward in history."""
-        if _is_proactor_loop():
-            return await self._impl_go_forward(session_id)
-        return await self._thread_runner.run(lambda: self._impl_go_forward(session_id))
+        return await self._dispatch_session(session_id, lambda: self._impl_go_forward(session_id))
 
     async def _impl_go_forward(self, session_id: str) -> ActionResult:
         self._require_page()
@@ -877,9 +950,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def inject_cookies(self, session_id: str, cookies: List[Dict[str, Any]]) -> ActionResult:
         """Inject a list of cookies into the active browser context."""
-        if _is_proactor_loop():
-            return await self._impl_inject_cookies(session_id, cookies)
-        return await self._thread_runner.run(lambda: self._impl_inject_cookies(session_id, cookies))
+        return await self._dispatch_session(session_id, lambda: self._impl_inject_cookies(session_id, cookies))
 
     async def _impl_inject_cookies(self, session_id: str, cookies: List[Dict[str, Any]]) -> ActionResult:
         if not self._context:
@@ -897,9 +968,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def get_cookies(self, session_id: str, urls: Optional[List[str]] = None) -> List[Dict[str, Any]]:
         """Retrieve cookies from the active browser context."""
-        if _is_proactor_loop():
-            return await self._impl_get_cookies(session_id, urls)
-        return await self._thread_runner.run(lambda: self._impl_get_cookies(session_id, urls))
+        return await self._dispatch_session(session_id, lambda: self._impl_get_cookies(session_id, urls))
 
     async def _impl_get_cookies(self, session_id: str, urls: Optional[List[str]] = None) -> List[Dict[str, Any]]:
         if not self._context:
@@ -914,9 +983,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def extract_content(self, session_id: str, query: Optional[str] = None, tab_id: Optional[str] = None) -> ExtractResult:
         """Extract page content as clean text."""
-        if _is_proactor_loop():
-            return await self._impl_extract_content(session_id, query, tab_id)
-        return await self._thread_runner.run(lambda: self._impl_extract_content(session_id, query, tab_id))
+        return await self._dispatch_session(session_id, lambda: self._impl_extract_content(session_id, query, tab_id))
 
     async def _impl_extract_content(self, session_id: str, query: Optional[str] = None, tab_id: Optional[str] = None) -> ExtractResult:
         self._require_page()
@@ -961,10 +1028,9 @@ class CamoFoxProvider(BrowserProvider):
         quality: int = 75,
     ) -> bytes:
         """Capture page screenshot with customizable format and quality."""
-        if _is_proactor_loop():
-            return await self._impl_capture_screenshot(session_id, full_page, format=format, quality=quality)
-        return await self._thread_runner.run(
-            lambda: self._impl_capture_screenshot(session_id, full_page, format=format, quality=quality)
+        return await self._dispatch_session(
+            session_id,
+            lambda: self._impl_capture_screenshot(session_id, full_page, format=format, quality=quality),
         )
 
     async def _impl_capture_screenshot(
@@ -989,9 +1055,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def extract_form_fields(self, session_id: str) -> dict:
         """Extract all form fields, labels, types, and current values in a single JS pass."""
-        if _is_proactor_loop():
-            return await self._impl_extract_form_fields(session_id)
-        return await self._thread_runner.run(lambda: self._impl_extract_form_fields(session_id))
+        return await self._dispatch_session(session_id, lambda: self._impl_extract_form_fields(session_id))
 
     async def _impl_extract_form_fields(self, session_id: str) -> dict:
         self._require_page()
@@ -1105,9 +1169,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def bulk_autofill_form(self, session_id: str, field_data: dict) -> dict:
         """Bulk inject form field values into DOM in a single pass and verify missing fields."""
-        if _is_proactor_loop():
-            return await self._impl_bulk_autofill_form(session_id, field_data)
-        return await self._thread_runner.run(lambda: self._impl_bulk_autofill_form(session_id, field_data))
+        return await self._dispatch_session(session_id, lambda: self._impl_bulk_autofill_form(session_id, field_data))
 
     async def _impl_bulk_autofill_form(self, session_id: str, field_data: dict) -> dict:
         self._require_page()
@@ -1270,9 +1332,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def upload_file(self, session_id: str, target: str, file_path: str) -> ActionResult:
         """Upload/inject a file into a targeted file input element."""
-        if _is_proactor_loop():
-            return await self._impl_upload_file(session_id, target, file_path)
-        return await self._thread_runner.run(lambda: self._impl_upload_file(session_id, target, file_path))
+        return await self._dispatch_session(session_id, lambda: self._impl_upload_file(session_id, target, file_path))
 
     async def _impl_upload_file(self, session_id: str, target: str, file_path: str) -> ActionResult:
         self._require_page()
@@ -1313,9 +1373,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def click_at_coords(self, session_id: str, x: int, y: int) -> ActionResult:
         """Click at pixel coordinates."""
-        if _is_proactor_loop():
-            return await self._impl_click_at_coords(session_id, x, y)
-        return await self._thread_runner.run(lambda: self._impl_click_at_coords(session_id, x, y))
+        return await self._dispatch_session(session_id, lambda: self._impl_click_at_coords(session_id, x, y))
 
     async def _impl_click_at_coords(self, session_id: str, x: int, y: int) -> ActionResult:
         self._require_page()
@@ -1334,9 +1392,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def scroll_page(self, session_id: str, delta_x: int, delta_y: int) -> ActionResult:
         """Scroll page by delta offsets."""
-        if _is_proactor_loop():
-            return await self._impl_scroll_page(session_id, delta_x, delta_y)
-        return await self._thread_runner.run(lambda: self._impl_scroll_page(session_id, delta_x, delta_y))
+        return await self._dispatch_session(session_id, lambda: self._impl_scroll_page(session_id, delta_x, delta_y))
 
     async def _impl_scroll_page(self, session_id: str, delta_x: int, delta_y: int) -> ActionResult:
         self._require_page()
@@ -1354,9 +1410,7 @@ class CamoFoxProvider(BrowserProvider):
 
     async def send_keyboard_input(self, session_id: str, text: str) -> ActionResult:
         """Send keyboard typing or key press."""
-        if _is_proactor_loop():
-            return await self._impl_send_keyboard_input(session_id, text)
-        return await self._thread_runner.run(lambda: self._impl_send_keyboard_input(session_id, text))
+        return await self._dispatch_session(session_id, lambda: self._impl_send_keyboard_input(session_id, text))
 
     async def _impl_send_keyboard_input(self, session_id: str, text: str) -> ActionResult:
         self._require_page()

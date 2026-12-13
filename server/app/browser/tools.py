@@ -17,19 +17,17 @@ from app.browser.providers.base import (
 
 
 @tool
-async def browser_open(url: Optional[str] = None, profile: Optional[str] = None, headless: Optional[bool] = None) -> str:
-    """Opens the stealth browser session using a persistent profile and optionally navigates to the specified URL.
+async def browser_open(url: Optional[str] = None, headless: Optional[bool] = None) -> str:
+    """Opens an isolated stealth browser session automatically scoped to the current chat (sharing login cookies across chats) and optionally navigates to the specified URL.
     
     Args:
         url: Optional webpage URL to open (e.g. 'https://youtube.com').
-        profile: Optional persistent browser profile identifier (e.g. 'work', 'personal', 'default').
         headless: Optional boolean. When Auto mode is enabled in settings, the LLM decides: pass True for hidden background tasks/scraping, or pass False for visible desktop GUI window (e.g. playing music/video, manual login, user interaction).
     """
     try:
-        res = await browser_service.open_browser(url=url, profile=profile, headless=headless)
-        prof_msg = f" Profile: '{profile}'" if profile else ""
+        res = await browser_service.open_browser(url=url, headless=headless)
         mode_msg = " (Headless)" if headless else " (Visible GUI)"
-        return f"Browser opened successfully.{prof_msg}{mode_msg} {res.message or ''} URL: {res.url or url or 'about:blank'}"
+        return f"Browser opened successfully for this chat.{mode_msg} {res.message or ''} URL: {res.url or url or 'about:blank'}"
     except ServerUnavailableError as e:
         return f"Error: Browser server is unavailable. {e}"
     except Exception as e:

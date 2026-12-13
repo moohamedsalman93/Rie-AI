@@ -68,11 +68,19 @@ class TestVoiceProtocol(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.client, self.upstream = FakeSocket(), FakeSocket()
         self.save = Mock()
+        self.get_thread_messages = Mock(return_value=[])
+        self.get_thread_title = Mock(return_value="Untitled Chat")
+        self.update_thread_title = Mock()
         self.dispatcher = SimpleNamespace(get_tool_declarations=lambda: [], dispatch=AsyncMock(return_value="Opened"))
         modules = {}
         for name, attrs in {
             "app.config": {"settings": SimpleNamespace(GOOGLE_API_KEY="test-key")},
-            "app.database": {"save_message": self.save},
+            "app.database": {
+                "save_message": self.save,
+                "get_thread_title": self.get_thread_title,
+                "get_thread_messages": self.get_thread_messages,
+                "update_thread_title": self.update_thread_title,
+            },
             "app.live_tool_dispatcher": {"live_tool_dispatcher": self.dispatcher},
         }.items():
             module = ModuleType(name)
@@ -288,6 +296,97 @@ class TestVoiceHelpers(unittest.TestCase):
         for result in ["Error executing browser", "Could not click", "Failed typing", '{"success": false}', {"error": "offline"}]:
             self.assertEqual(tool_result_status(result), "failed")
         self.assertEqual(tool_result_status("Opened browser"), "completed")
+
+
+class TestVoiceHistoryContinuation(unittest.IsolatedAsyncioTestCase):
+    async def test_format_thread_history_filters_and_truncates(self):
+        from app.live_voice import format_thread_history_for_live
+
+        messages = [
+            {"role": "system", "content": "ignored system note"},
+            {"role": "user", "content": "   "},
+            {"role": "user", "content": "Remember the codename is Falcon"},
+            {"role": "assistant", "content": "Got it, codename Falcon."},
+            {"role": "user", "content": "What was the codename again?"},
+        ]
+        formatted = format_thread_history_for_live(messages)
+        self.assertNotIn("ignored system note", formatted)
+        self.assertEqual(
+            formatted,
+            "User: Remember the codename is Falcon\n"
+            "Assistant: Got it, codename Falcon.\n"
+            "User: What was the codename again?",
+        )
+
+        # Truncates oldest entries when max_messages is exceeded
+        last_two = format_thread_history_for_live(messages, max_messages=2)
+        self.assertNotIn("Remember the codename is Falcon", last_two)
+        self.assertIn("Got it, codename Falcon.", last_two)
+        self.assertIn("What was the codename again?", last_two)
+
+        # Truncates oldest entries when max_chars is exceeded while keeping newest
+        tight = format_thread_history_for_live(messages, max_chars=45)
+        self.assertIn("What was the codename again?", tight)
+        self.assertNotIn("Remember the codename is Falcon", tight)
+
+    async def test_system_instruction_and_greeting_resume_context(self):
+        from app.live_voice import build_live_system_instruction, build_dynamic_greeting_prompt
+
+        history = "User: Let's plan a trip to Kyoto.\nAssistant: Sure, when are you going?"
+        prompt_with_history = build_live_system_instruction(conversation_history=history)
+        self.assertIn("CONVERSATION HISTORY (RESUMING THIS THREAD)", prompt_with_history)
+        self.assertIn(history, prompt_with_history)
+
+        prompt_without_history = build_live_system_instruction()
+        self.assertNotIn("CONVERSATION HISTORY (RESUMING THIS THREAD)", prompt_without_history)
+
+        resume_greeting = await build_dynamic_greeting_prompt(is_resuming=True)
+        self.assertIn("reconnected to live voice", resume_greeting)
+        self.assertIn("existing conversation thread", resume_greeting)
+
+    async def test_reconnect_injects_persisted_history_into_gemini_setup(self):
+        client, upstream = FakeSocket(), FakeSocket()
+        save = Mock()
+        get_messages = Mock(return_value=[
+            {"role": "user", "content": "My project is called Nova"},
+            {"role": "assistant", "content": "Got it, Nova!"},
+        ])
+        dispatcher = SimpleNamespace(get_tool_declarations=lambda: [], dispatch=AsyncMock(return_value="ok"))
+        modules = {
+            "app.config": ModuleType("app.config"),
+            "app.database": ModuleType("app.database"),
+            "app.live_tool_dispatcher": ModuleType("app.live_tool_dispatcher"),
+        }
+        modules["app.config"].settings = SimpleNamespace(GOOGLE_API_KEY="test-key")
+        modules["app.database"].save_message = save
+        modules["app.database"].get_thread_title = Mock(return_value="Nova Project")
+        modules["app.database"].get_thread_messages = get_messages
+        modules["app.database"].update_thread_title = Mock()
+        modules["app.live_tool_dispatcher"].live_tool_dispatcher = dispatcher
+
+        spec = importlib.util.spec_from_file_location("voice_bridge_history_test", Path(__file__).parents[1] / "app/live_voice.py")
+        bridge = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, modules):
+            spec.loader.exec_module(bridge)
+
+        with patch.object(bridge.websockets, "connect", return_value=upstream), \
+             patch.object(bridge, "_verify_ws_token", return_value=True):
+            task = asyncio.create_task(bridge.gemini_live_voice_websocket(client, "thread-resume", "Aoede", None))
+            setup = (await upstream.event("setup"))["setup"]
+            instruction = setup["systemInstruction"]["parts"][0]["text"]
+            self.assertIn("CONVERSATION HISTORY (RESUMING THIS THREAD)", instruction)
+            self.assertIn("User: My project is called Nova", instruction)
+            self.assertIn("Assistant: Got it, Nova!", instruction)
+            get_messages.assert_called_once_with("thread-resume")
+
+            upstream.incoming.put_nowait({"setupComplete": {}})
+            await client.event("ready")
+            greeting = await upstream.event("clientContent")
+            greeting_text = greeting["clientContent"]["turns"][0]["parts"][0]["text"]
+            self.assertIn("existing conversation thread", greeting_text)
+
+            client.incoming.put_nowait(None)
+            await asyncio.wait_for(task, timeout=3)
 
 
 if __name__ == "__main__":

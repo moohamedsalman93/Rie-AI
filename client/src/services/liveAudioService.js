@@ -859,9 +859,11 @@ export class LiveVoiceSession {
   }
 
   cancelJob(jobId) {
-    if (this.ready && !this.stopped && this.ws?.readyState === WebSocket.OPEN) {
+    if (!this.stopped && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "cancel_job", job_id: jobId }));
+      return true;
     }
+    return false;
   }
 
   fail(message) {

@@ -633,11 +633,18 @@ class RieLiveToolDispatcher:
                 job = job_manager.create_job(task=task, mode=mode, thread_id=thread_id)
 
                 if mode == "foreground":
-                    return await self._run_subagent(
-                        job=job,
-                        notify_callback=notify_callback,
-                        client_ws=client_ws,
+                    task_handle = asyncio.create_task(
+                        self._run_subagent(
+                            job=job,
+                            notify_callback=notify_callback,
+                            client_ws=client_ws,
+                        )
                     )
+                    job_manager.register_async_task(job.job_id, task_handle)
+                    try:
+                        return await task_handle
+                    except asyncio.CancelledError:
+                        return f"Subagent job '{job.job_id}' was cancelled."
                 else:
                     task_handle = asyncio.create_task(
                         self._run_subagent(
@@ -667,6 +674,12 @@ class RieLiveToolDispatcher:
                         return "No active subagent job is currently running to cancel."
 
                 success = job_manager.cancel_job(job_id)
+                try:
+                    from app.agent import agent_manager
+                    agent_cancelled = await agent_manager.cancel_run(f"voice_subagent_{job_id}")
+                    success = success or agent_cancelled
+                except Exception as cancel_err:
+                    logger.debug(f"[LiveDispatcher] Could not cancel agent run for '{job_id}': {cancel_err}")
                 ctx = context or self.get_context()
                 client_ws = ctx.get("websocket")
                 if client_ws:
@@ -833,6 +846,10 @@ class RieLiveToolDispatcher:
                 ),
             }
 
+            if job.status == "cancelled":
+                logger.info(f"[LiveDispatcher] Subagent '{job_id}' cancelled before starting stream.")
+                return "Subagent execution was cancelled by user."
+
             ctx = self.get_context()
             async for chunk in agent_manager.stream(
                 messages=[user_message],
@@ -845,6 +862,9 @@ class RieLiveToolDispatcher:
                 client_longitude=ctx.get("client_longitude"),
                 client_location_accuracy_m=ctx.get("client_location_accuracy_m"),
             ):
+                if job.status == "cancelled":
+                    logger.info(f"[LiveDispatcher] Subagent '{job_id}' detected cancellation mid-stream; stopping.")
+                    raise asyncio.CancelledError()
                 for step, data in chunk.items():
                     if isinstance(data, dict):
                         msgs = data.get("messages")
@@ -900,12 +920,36 @@ class RieLiveToolDispatcher:
                                 if not getattr(last_msg, "tool_calls", None):
                                     final_summary = str(m_content).strip()
 
+            if job.status == "cancelled":
+                raise asyncio.CancelledError()
+
             if not final_summary:
                 final_summary = "The subagent completed execution successfully."
 
-            job_manager.complete_job(job_id, final_summary)
+            completed = job_manager.complete_job(job_id, final_summary)
+            if completed is None:
+                logger.info(f"[LiveDispatcher] Subagent '{job_id}' was cancelled before completion.")
+                return "Subagent execution was cancelled by user."
+
+        except asyncio.CancelledError:
+            logger.info(f"[LiveDispatcher] Subagent '{job_id}' cancelled cleanly.")
+            if client_ws:
+                try:
+                    await client_ws.send_json({
+                        "type": "job_status",
+                        "job_id": job_id,
+                        "task": task,
+                        "status": "cancelled",
+                        "result": "Subagent execution was cancelled by user.",
+                    })
+                except Exception:
+                    pass
+            raise
 
         except Exception as e:
+            if job.status == "cancelled":
+                logger.info(f"[LiveDispatcher] Ignoring error after cancellation for subagent '{job_id}': {e}")
+                return "Subagent execution was cancelled by user."
             logger.error(f"[LiveDispatcher] Subagent '{job_id}' failed: {e}", exc_info=True)
             final_summary = f"The subagent encountered an error while executing: {str(e)}"
             job_manager.fail_job(job_id, str(e))
