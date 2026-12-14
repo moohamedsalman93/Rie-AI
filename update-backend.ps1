@@ -15,6 +15,86 @@ $SidecarDir = Join-Path $AppRoot "client\src-tauri\bin"
 $SidecarExe = Join-Path $SidecarDir "rie-backend-x86_64-pc-windows-msvc.exe"
 $SidecarInternal = Join-Path $SidecarDir "_internal"
 
+function Assert-CamoufoxArchive {
+    param([string]$Python, [string]$Archive, [string]$Version)
+
+    @'
+import configparser
+import sys
+import zipfile
+
+archive_path, expected_version = sys.argv[1:]
+try:
+    with zipfile.ZipFile(archive_path) as archive:
+        for name in ('camoufox.exe', 'application.ini', 'properties.json'):
+            if archive.getinfo(name).file_size == 0:
+                raise ValueError(f'{name} is empty')
+
+        manifest = configparser.ConfigParser(interpolation=None)
+        manifest.read_string(archive.read('application.ini').decode('utf-8-sig'))
+        actual_version = manifest['App']['Version']
+        if actual_version != expected_version:
+            raise ValueError(f'expected version {expected_version}, found {actual_version}')
+
+        damaged_entry = archive.testzip()
+        if damaged_entry is not None:
+            raise ValueError(f'integrity check failed for {damaged_entry}')
+except Exception as exc:
+    sys.exit(f'Invalid Camoufox archive {archive_path}: {exc}')
+'@ | & $Python - $Archive $Version
+    if ($LASTEXITCODE -ne 0) {
+        throw "Camoufox archive validation failed for '$Archive'. Use a valid Camoufox $Version Windows ZIP or browser folder."
+    }
+}
+
+function Initialize-CamoufoxArchive {
+    param([string]$Python, [string]$ServerDir)
+
+    # Bundle one compressed archive to stay below the NSIS 2GB datablock limit.
+    $Version = "152.0.4-beta.28"
+    $Archive = Join-Path $ServerDir "camoufox.zip"
+    $BrowserDir = Join-Path $ServerDir "camoufox_browser"
+    if (Test-Path -LiteralPath $Archive) {
+        Write-Host "Validating local Camoufox archive at $Archive..."
+        Assert-CamoufoxArchive -Python $Python -Archive $Archive -Version $Version
+        return
+    }
+
+    $StagedArchive = Join-Path $ServerDir "camoufox.$([guid]::NewGuid()).tmp"
+    try {
+        if (Test-Path -LiteralPath (Join-Path $BrowserDir "camoufox.exe") -PathType Leaf) {
+            Write-Host "Compressing local Camoufox directory..."
+            @'
+import os
+import sys
+import zipfile
+
+source, destination = sys.argv[1:]
+with zipfile.ZipFile(destination, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+    for root, _, files in os.walk(source):
+        for name in files:
+            path = os.path.join(root, name)
+            archive.write(path, os.path.relpath(path, source))
+'@ | & $Python - $BrowserDir $StagedArchive
+            if ($LASTEXITCODE -ne 0) {
+                throw "Could not compress the local Camoufox browser folder at '$BrowserDir'."
+            }
+        } else {
+            Write-Host "Downloading Camoufox $Version for bundling..."
+            $ReleaseUrl = "https://github.com/daijro/camoufox/releases/download/v${Version}/camoufox-${Version}-win.x86_64.zip"
+            curl.exe --location --retry 3 --fail --output $StagedArchive $ReleaseUrl
+            if ($LASTEXITCODE -ne 0) {
+                throw "Could not download Camoufox $Version from '$ReleaseUrl' (curl exit code $LASTEXITCODE)."
+            }
+        }
+
+        Assert-CamoufoxArchive -Python $Python -Archive $StagedArchive -Version $Version
+        [System.IO.File]::Move($StagedArchive, $Archive)
+    } finally {
+        Remove-Item -LiteralPath $StagedArchive -Force -ErrorAction SilentlyContinue
+    }
+}
+
 Write-Host "--- Stopping background backend processes ---"
 try {
     taskkill /F /IM rie-backend.exe /T 2>$null
@@ -35,34 +115,15 @@ try {
     Write-Host "Using Poetry venv: $venv"
     Write-Host "Syncing backend dependencies..."
     poetry install --no-root
-
-    # Ensure bundled Camoufox browser archive is present in $ServerDir/camoufox.zip
-    # Option 2: bundle as a single compressed zip file (~470MB) to stay well under NSIS 2GB mmap limit
-    $CamoufoxZip = Join-Path $ServerDir "camoufox.zip"
-    $CamoufoxDir = Join-Path $ServerDir "camoufox_browser"
-    $CamoufoxExe = Join-Path $CamoufoxDir "camoufox.exe"
-    if (-not (Test-Path $CamoufoxZip)) {
-        Write-Host "Ensuring Camoufox browser zip archive is available for bundling..."
-        if (Test-Path $CamoufoxExe) {
-            Write-Host "Compressing local Camoufox directory into $CamoufoxZip..."
-            poetry run python -c "
-import zipfile, os
-src = r'$CamoufoxDir'
-dst = r'$CamoufoxZip'
-with zipfile.ZipFile(dst, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-    for root, dirs, files in os.walk(src):
-        for f in files:
-            full = os.path.join(root, f)
-            rel = os.path.relpath(full, src)
-            zf.write(full, rel)
-"
-        } else {
-            Write-Host "Downloading Camoufox release zip for bundling..."
-            curl.exe -L --retry 3 --fail -o $CamoufoxZip "https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.28/camoufox-152.0.4-beta.28-win.x86_64.zip"
-        }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not install the backend dependencies."
     }
 
+    Initialize-CamoufoxArchive -Python (Join-Path $venv "Scripts\python.exe") -ServerDir $ServerDir
     poetry run pyinstaller --noconfirm rie-backend.spec
+    if ($LASTEXITCODE -ne 0) {
+        throw "PyInstaller failed to build the backend sidecar."
+    }
 
     # Clean up legacy uncompressed camoufox_browser folder in dist/_internal if present
     $LegacyDistCamoufox = Join-Path $DistInternal "camoufox_browser"

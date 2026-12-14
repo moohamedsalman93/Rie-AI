@@ -24,7 +24,7 @@ jobs:
           path: |
             client/src-tauri/bin/rie-backend-x86_64-pc-windows-msvc.exe
             client/src-tauri/bin/_internal
-          key: ${{ runner.os }}-sidecar-${{ hashFiles('server/**/*.py', 'server/poetry.lock', 'server/rie-backend.spec', 'update-backend.ps1') }}
+          key: ${{ runner.os }}-sidecar-${{ hashFiles('server/**/*.py', 'server/poetry.lock', 'server/rie-backend.spec', 'update-backend.ps1', 'extensions/**') }}
 
       # 2. Python Environment & Sidecar Build (ONLY if sidecar cache misses)
       - name: Set up Python
@@ -59,6 +59,35 @@ jobs:
         if: steps.sidecar-cache.outputs.cache-hit != 'true'
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File ./update-backend.ps1
+
+      - name: Verify bundled sidecar assets
+        run: |
+          $sidecarInternal = Join-Path $env:GITHUB_WORKSPACE 'client/src-tauri/bin/_internal'
+          $requiredAssets = @(
+            'camoufox.zip'
+            'extensions/vscode/package.json'
+            'extensions/vscode/extension.js'
+            'extensions/browser/manifest.json'
+            'extensions/browser/background.js'
+            'extensions/browser/popup.html'
+            'extensions/terminal/rie-shell-powershell.ps1'
+            'extensions/terminal/rie-shell-bash.sh'
+          )
+          foreach ($asset in $requiredAssets) {
+            $path = Join-Path $sidecarInternal $asset
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Missing bundled sidecar asset at '$path'."
+            }
+          }
+
+          $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $sidecarInternal 'camoufox.zip'))
+          try {
+            if (-not $archive.GetEntry('camoufox.exe')) {
+              throw 'The bundled Camoufox archive is missing camoufox.exe.'
+            }
+          } finally {
+            $archive.Dispose()
+          }
 
       # 3. Setup Node.js & dependencies with cache
       - name: Set up Node.js

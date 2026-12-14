@@ -10,7 +10,9 @@ import re
 import sys
 import threading
 import uuid
+from configparser import ConfigParser, Error as ConfigError
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional, List, Dict, Any, Union
 
 from app.browser.models import (
@@ -97,6 +99,43 @@ def _is_proactor_loop() -> bool:
         return isinstance(loop, asyncio.ProactorEventLoop)
     except RuntimeError:
         return False
+
+
+def _configure_local_browser(launch_options: Dict[str, Any]) -> None:
+    from app.browser.runtime_manager import get_bundled_camoufox_executable
+
+    executable = launch_options.get("executable_path") or get_bundled_camoufox_executable()
+    if not executable:
+        return
+
+    executable_path = Path(executable)
+    launch_options["executable_path"] = str(executable_path)
+
+    if not launch_options.get("ff_version"):
+        # Camoufox otherwise reads the version from its own installation cache.
+        metadata = ConfigParser(interpolation=None)
+        try:
+            metadata.read(executable_path.with_name("application.ini"), encoding="utf-8-sig")
+            major_version = metadata.get("App", "Version", fallback="").partition(".")[0]
+            if major_version.isdecimal():
+                launch_options["ff_version"] = int(major_version)
+        except (ConfigError, UnicodeError):
+            logger.warning("Could not read Firefox version for Camoufox at %s", executable_path)
+
+    from camoufox.addons import ADDONS_DIR, DefaultAddons
+
+    # Use cached default add-ons without letting Camoufox fetch them during launch.
+    addons = list(launch_options.get("addons") or [])
+    excluded_addons = list(launch_options.get("exclude_addons") or [])
+    for addon in DefaultAddons:
+        if addon in excluded_addons:
+            continue
+        excluded_addons.append(addon)
+        cached_addon = ADDONS_DIR / addon.name
+        if (cached_addon / "manifest.json").is_file() and str(cached_addon) not in addons:
+            addons.append(str(cached_addon))
+    launch_options["addons"] = addons
+    launch_options["exclude_addons"] = excluded_addons
 
 
 # Interactive ARIA roles worth surfacing in snapshots
@@ -282,13 +321,8 @@ class CamoFoxProvider(BrowserProvider):
         else:
             self._persistent = False
 
-        # Resolve pre-bundled Camoufox browser binary executable if present
-        from app.browser.runtime_manager import get_bundled_camoufox_executable
-        bundled_exe = get_bundled_camoufox_executable()
-        if bundled_exe:
-            kwargs.setdefault("executable_path", str(bundled_exe))
-
         try:
+            _configure_local_browser(kwargs)
             self._camoufox_cm = AsyncCamoufox(**kwargs)
             result = await self._camoufox_cm.__aenter__()
 

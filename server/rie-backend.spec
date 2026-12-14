@@ -3,11 +3,13 @@ import os
 from PyInstaller.utils.hooks import collect_all
 
 datas = [
-    ('app/plugins', 'app/plugins')
+    ('app/plugins', 'app/plugins'),
+    ('../extensions', 'extensions'),
 ]
 # Pre-bundled Camoufox browser archive (Option 2: single compressed zip to stay well below NSIS 2GB datablock limit)
-if os.path.isfile('camoufox.zip'):
-    datas.append(('camoufox.zip', '.'))
+camoufox_archive = os.path.join(SPECPATH, 'camoufox.zip')
+if os.path.isfile(camoufox_archive):
+    datas.append((camoufox_archive, '.'))
 
 binaries = []
 hiddenimports = []
