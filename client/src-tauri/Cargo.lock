@@ -3607,7 +3607,7 @@ dependencies = [
 
 [[package]]
 name = "rie-ai"
-version = "0.8.6"
+version = "0.8.8"
 dependencies = [
  "chrono",
  "cpal",
