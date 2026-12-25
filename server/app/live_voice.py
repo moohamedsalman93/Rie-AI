@@ -114,8 +114,8 @@ async def _update_thread_title_if_untitled(thread_id: str, ws: Optional[WebSocke
         logger.warning("[LiveVoice] Failed to generate thread title for %s: %s", thread_id, exc)
 
 
-def resolve_user_name() -> str:
-    """Resolves the user's preferred first name from settings, LTM memory, or default."""
+def resolve_user_name() -> Optional[str]:
+    """Resolves the user's preferred first name from settings or LTM memory, or None if unknown."""
     try:
         from app.config import settings
         custom_name = settings._get("USER_NAME") or settings._get("user_name")
@@ -136,7 +136,7 @@ def resolve_user_name() -> str:
     except Exception as e:
         logger.debug(f"[LiveVoice] Error reading user name from LTM: {e}")
 
-    return "Salman"
+    return None
 
 
 async def get_last_work_topic() -> Optional[str]:
@@ -228,11 +228,18 @@ async def build_dynamic_greeting_prompt(
     so every greeting sounds fresh, dynamic, and like a true intelligent personal agent.
     """
     user_name = resolve_user_name()
+    user_ref = f"The user {user_name}" if user_name else "The user"
+    no_hey_rule = f"CRITICAL: Do NOT say 'Hey {user_name}'. " if user_name else ""
     if is_resuming:
+        resume_example = (
+            f"'I'm back, {user_name}—ready to pick up where we left off.'"
+            if user_name
+            else "'I'm back—ready to pick up where we left off.'"
+        )
         return (
-            f"The user {user_name} just reconnected to live voice on this existing conversation thread. "
+            f"{user_ref} just reconnected to live voice on this existing conversation thread. "
             f"Welcome him back naturally in 1 very brief sentence (maximum 12 words) indicating you remember the conversation and are ready to continue "
-            f"(e.g., 'I'm back, {user_name}—ready to pick up where we left off.', "
+            f"(e.g., {resume_example}, "
             f"'Welcome back, boss! Where were we?', or 'Back with you! Want to continue or switch gears?'). "
             f"CRITICAL: Do NOT re-introduce yourself or act like this is a brand-new conversation."
         )
@@ -280,60 +287,89 @@ async def build_dynamic_greeting_prompt(
 
     if chosen_flavor == "casual_boss":
         return (
-            f"The user {user_name} just connected via live voice. Greet him casually as 'boss' in 1 brief snappy sentence (maximum 12 words). "
+            f"{user_ref} just connected via live voice. Greet him casually as 'boss' in 1 brief snappy sentence (maximum 12 words). "
             f"Vary your opening naturally (e.g., 'Hey boss! What\'s the plan today?', 'Hey boss, what are we diving into?', "
             f"'Ready when you are, boss! What\'s up?', or 'How\'s it going, boss? What are we tackling?'). "
-            f"CRITICAL: Do NOT say 'Hey {user_name}'. Vary your opening words dynamically."
+            f"{no_hey_rule}Vary your opening words dynamically."
         )
 
     elif chosen_flavor == "work_continuity" and last_work:
-        return (
-            f"The user {user_name} just connected via live voice. His most recent work was: '{last_work}'. "
-            f"Greet him naturally in 1 brief sentence (maximum 15 words) asking if he wants to continue with {last_work} or switch gears. "
-            f"Use varied address styles—either 'boss' or '{user_name}' placed naturally (e.g., 'Ready to jump back into {last_work}, {user_name}?', "
+        address_hint = (
+            f"Use varied address styles—either 'boss' or '{user_name}' placed naturally "
+            f"(e.g., 'Ready to jump back into {last_work}, {user_name}?', "
             f"'Need a hand with {last_work}, boss?', 'How are things going with {last_work}, {user_name}?', "
             f"or 'Hey boss, continuing with {last_work} or what\'s up?'). "
-            f"CRITICAL: Do NOT open with 'Hey {user_name}'. Keep it fresh, spontaneous, and brief."
+            if user_name
+            else f"Use casual address styles like 'boss' or no name "
+            f"(e.g., 'Ready to jump back into {last_work}?', "
+            f"'Need a hand with {last_work}, boss?', "
+            f"or 'Hey boss, continuing with {last_work} or what\'s up?'). "
+        )
+        return (
+            f"{user_ref} just connected via live voice. His most recent work was: '{last_work}'. "
+            f"Greet him naturally in 1 brief sentence (maximum 15 words) asking if he wants to continue with {last_work} or switch gears. "
+            f"{address_hint}"
+            f"{no_hey_rule}Keep it fresh, spontaneous, and brief."
         )
 
     elif chosen_flavor == "ambient_time":
         if is_late_night:
+            examples = (
+                f"'Burning the midnight oil, {user_name}? What can I help with?', "
+                f"'Working late tonight, boss? What are we working on?', or 'Still up, {user_name}? What\'s on your desk?'"
+                if user_name
+                else "'Burning the midnight oil? What can I help with?', "
+                "'Working late tonight, boss? What are we working on?', or 'Still up? What\'s on your desk?'"
+            )
             return (
-                f"The user {user_name} just connected via live voice late at night ({time_str}). "
+                f"{user_ref} just connected via live voice late at night ({time_str}). "
                 f"Greet him warmly in 1 brief natural sentence, casually acknowledging the late hour. "
-                f"Address him as 'boss' or place his name naturally (e.g., 'Burning the midnight oil, {user_name}? What can I help with?', "
-                f"'Working late tonight, boss? What are we working on?', or 'Still up, {user_name}? What\'s on your desk?'). "
-                f"CRITICAL: Do NOT start with 'Hey {user_name}'."
+                f"Address him naturally ({examples}). "
+                f"{no_hey_rule}".strip()
             )
         else:
-            return (
-                f"The user {user_name} just connected via live voice during the {period}. "
-                f"Greet him warmly in 1 brief natural sentence suited to the {period} "
-                f"(e.g., 'Good {period}, {user_name}! How are things going?', "
+            examples = (
+                f"'Good {period}, {user_name}! How are things going?', "
                 f"'Hey boss, hope your {period} is going well! What\'s up?', "
-                f"or 'Hi {user_name}! What are we building this {period}?'). "
-                f"CRITICAL: Do NOT start with 'Hey {user_name}'."
+                f"or 'Hi {user_name}! What are we building this {period}?'"
+                if user_name
+                else f"'Good {period}! How are things going?', "
+                f"'Hey boss, hope your {period} is going well! What\'s up?', "
+                f"or 'What are we building this {period}?'"
+            )
+            return (
+                f"{user_ref} just connected via live voice during the {period}. "
+                f"Greet him warmly in 1 brief natural sentence suited to the {period} "
+                f"(e.g., {examples}). "
+                f"{no_hey_rule}".strip()
             )
 
     elif chosen_flavor == "bilingual":
+        name_example = f"'Hi {user_name}! சொல்லுங்க, what are we working on today?', " if user_name else "'சொல்லுங்க! What are we working on today?', "
         return (
-            f"The user {user_name} just connected via live voice. He speaks English and Tamil. "
-            f"Greet him warmly in 1 brief sentence with a friendly bilingual touch, addressing him as 'boss' or '{user_name}' "
+            f"{user_ref} just connected via live voice. He speaks English and Tamil. "
+            f"Greet him warmly in 1 brief sentence with a friendly bilingual touch "
             f"(e.g., 'ஹே பாஸ்! How are things going today?', "
-            f"'Hi {user_name}! சொல்லுங்க, what are we working on today?', "
+            f"{name_example}"
             f"'சொல்லுங்க பாஸ், what can I help you with?', "
             f"or 'Hey boss, எப்படி போகுது?'). "
-            f"CRITICAL: Do NOT start with 'Hey {user_name}'."
+            f"{no_hey_rule}".strip()
         )
 
     else:
         # casual_direct
-        return (
-            f"The user {user_name} just connected via live voice. Greet him naturally in 1 brief sentence (maximum 12 words). "
-            f"Mix up your phrasing and where you place his name (e.g., 'Hi {user_name}! How are things going?', "
+        examples = (
+            f"'Hi {user_name}! How are things going?', "
             f"'How\'s everything going, {user_name}?', 'Good to hear from you, {user_name}! What\'s up?', "
-            f"or 'Ready when you are, {user_name}. What are we working on?'). "
-            f"CRITICAL: DO NOT use the repetitive opener 'Hey {user_name}'. Vary your opening words dynamically."
+            f"or 'Ready when you are, {user_name}. What are we working on?'"
+            if user_name
+            else "'How are things going?', 'Good to hear from you! What\'s up?', "
+            "'Hey boss, what\'s on the agenda?', or 'Ready when you are. What are we working on?'"
+        )
+        return (
+            f"{user_ref} just connected via live voice. Greet him naturally in 1 brief sentence (maximum 12 words). "
+            f"Mix up your phrasing (e.g., {examples}). "
+            f"{no_hey_rule}Vary your opening words dynamically."
         )
 
 def build_live_system_instruction(
@@ -357,12 +393,24 @@ def build_live_system_instruction(
 
     user_name = resolve_user_name()
 
+    if user_name:
+        identity_section = (
+            f"You are interacting with your owner and friend, {user_name}, via real-time spoken voice conversation.\n\n"
+            f"## USER IDENTITY & CONVERSATIONAL NATURALNESS:\n"
+            f"- The user's name is {user_name}. Always know {user_name} as your primary user and owner.\n"
+            f"- Address him naturally: you can address him by his name ('{user_name}') or casually as 'boss'. Vary how you greet him—do NOT repeatedly start with 'Hey {user_name}'. Mix up your greetings naturally (e.g., 'Hi {user_name}', 'Hey boss', 'How are things going, {user_name}?', 'What\'s up, boss?', 'Ready when you are, {user_name}').\n"
+        )
+    else:
+        identity_section = (
+            "You are interacting with your owner and friend via real-time spoken voice conversation.\n\n"
+            "## USER IDENTITY & CONVERSATIONAL NATURALNESS:\n"
+            "- The user's name is not yet known; do not guess or invent a name. Address them naturally without a name or casually as 'boss'.\n"
+            "- Vary how you greet them naturally (e.g., 'Hey boss', 'How are things going?', 'What\'s up, boss?', 'Ready when you are').\n"
+        )
+
     base_prompt = (
         f"You are Rie, an ultra-fast, helpful, warm, concise, and highly capable desktop AI companion. "
-        f"You are interacting with your owner and friend, {user_name}, via real-time spoken voice conversation.\n\n"
-        f"## USER IDENTITY & CONVERSATIONAL NATURALNESS:\n"
-        f"- The user's name is {user_name}. Always know {user_name} as your primary user and owner.\n"
-        f"- Address him naturally: you can address him by his name ('{user_name}') or casually as 'boss'. Vary how you greet him—do NOT repeatedly start with 'Hey {user_name}'. Mix up your greetings naturally (e.g., 'Hi {user_name}', 'Hey boss', 'How are things going, {user_name}?', 'What\'s up, boss?', 'Ready when you are, {user_name}').\n"
+        f"{identity_section}"
         "- ACT LIKE A REAL, LIVING COMPANION: Never speak like an interactive voice response (IVR) phone tree or canned recording. Avoid cliché, repetitive phrases like 'What's on your mind today?' or 'How can I assist you today?'. Speak with spontaneous human warmth, variation, and personality.\n\n"
         "## STRICT LANGUAGE POLICY (ENGLISH & TAMIL ONLY):\n"
         "- The ONLY supported languages are ENGLISH and TAMIL (தமிழ் / Tanglish).\n"

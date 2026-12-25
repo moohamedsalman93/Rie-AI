@@ -402,6 +402,41 @@ export async function cancelLiveJob(jobId) {
 }
 
 /**
+ * Fetch running and recent background subagent jobs and subchats for the Swarm panel
+ * @param {number} limit
+ * @returns {Promise<{jobs: Array, subchats: Array, running_count: number}>}
+ */
+export async function getSwarmAgents(limit = 30) {
+  const response = await fetch(`${API_BASE_URL}/swarm/agents?limit=${encodeURIComponent(limit)}`, {
+    method: "GET",
+    headers: getHeaders(),
+  });
+
+  if (!response.ok) {
+    await throwHttpError(response, "Failed to load swarm agents");
+  }
+  return response.json();
+}
+
+/**
+ * Stop a running subchat subagent
+ * @param {string} subchatId
+ * @returns {Promise<Object>}
+ */
+export async function cancelSubchat(subchatId) {
+  if (!subchatId) return { status: "ignored", cancelled: false };
+  const response = await fetch(`${API_BASE_URL}/subchats/${encodeURIComponent(subchatId)}/cancel`, {
+    method: "POST",
+    headers: getHeaders(),
+  });
+
+  if (!response.ok) {
+    await throwHttpError(response, "Failed to stop subagent");
+  }
+  return response.json();
+}
+
+/**
  * Get current settings (always masked)
  * @returns {Promise<Object>}
  */

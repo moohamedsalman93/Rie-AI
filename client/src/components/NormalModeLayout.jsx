@@ -25,8 +25,9 @@ import {
     Hammer,
     FlaskConical,
     Paperclip,
+    Network,
 } from 'lucide-react';
-import { getHistory, getBrowserStatus } from '../services/chatApi';
+import { getHistory, getBrowserStatus, getSwarmAgents, cancelLiveJob, cancelSubchat } from '../services/chatApi';
 import { ConfirmationModal } from './ConfirmationModal';
 import { MarkdownMessage } from './MarkdownMessage';
 import { LinkPreview } from './LinkPreview';
@@ -138,6 +139,7 @@ import { ScheduleNotificationsBell } from './ScheduleNotificationsBell';
 import { KnowledgeAttachmentChips, KnowledgeHistoryBadge, KnowledgeChatBanner } from './KnowledgeAttachmentChips';
 import { KnowledgePickerModal } from './KnowledgePickerModal';
 import { LiveCamoufoxPanel } from './LiveCamoufoxPanel';
+import { SwarmPanel } from './SwarmPanel';
 import { HistorySidebar } from './HistorySidebar';
 import { fetchActiveSkills } from '../services/skillsApi';
 import logo from '../assets/logo.png';
@@ -253,15 +255,20 @@ export function NormalModeLayout({
     const [showExitConfirm, setShowExitConfirm] = useState(false);
     const [isKnowledgePickerOpen, setIsKnowledgePickerOpen] = useState(false);
     const [isBrowserPanelOpen, setIsBrowserPanelOpen] = useState(false);
+    const [isSwarmPanelOpen, setIsSwarmPanelOpen] = useState(false);
+    const [swarmData, setSwarmData] = useState({ jobs: [], subchats: [], running_count: 0 });
+    const [isRefreshingSwarm, setIsRefreshingSwarm] = useState(false);
 
     const prevTerminalOpenRef = useRef(isTerminalOpen);
     const prevBrowserOpenRef = useRef(isBrowserPanelOpen);
+    const prevSwarmOpenRef = useRef(isSwarmPanelOpen);
     const prevSidebarCollapsedRef = useRef(isSidebarCollapsed);
 
     useEffect(() => {
         if (isTerminalOpen && !prevTerminalOpenRef.current) {
             setIsSidebarCollapsed(true);
             setIsBrowserPanelOpen(false);
+            setIsSwarmPanelOpen(false);
         }
         prevTerminalOpenRef.current = isTerminalOpen;
     }, [isTerminalOpen]);
@@ -270,14 +277,25 @@ export function NormalModeLayout({
         if (isBrowserPanelOpen && !prevBrowserOpenRef.current) {
             setIsSidebarCollapsed(true);
             onCloseTerminal?.();
+            setIsSwarmPanelOpen(false);
         }
         prevBrowserOpenRef.current = isBrowserPanelOpen;
     }, [isBrowserPanelOpen, onCloseTerminal]);
 
     useEffect(() => {
+        if (isSwarmPanelOpen && !prevSwarmOpenRef.current) {
+            setIsSidebarCollapsed(true);
+            onCloseTerminal?.();
+            setIsBrowserPanelOpen(false);
+        }
+        prevSwarmOpenRef.current = isSwarmPanelOpen;
+    }, [isSwarmPanelOpen, onCloseTerminal]);
+
+    useEffect(() => {
         if (!isSidebarCollapsed && prevSidebarCollapsedRef.current) {
             onCloseTerminal?.();
             setIsBrowserPanelOpen(false);
+            setIsSwarmPanelOpen(false);
         }
         prevSidebarCollapsedRef.current = isSidebarCollapsed;
     }, [isSidebarCollapsed, onCloseTerminal]);
@@ -341,6 +359,8 @@ export function NormalModeLayout({
     const [isResizingPanel, setIsResizingPanel] = useState(false);
     const [terminalWidthPx, setTerminalWidthPx] = useState(500);
     const [isResizingTerminal, setIsResizingTerminal] = useState(false);
+    const [swarmWidthPx, setSwarmWidthPx] = useState(380);
+    const [isResizingSwarm, setIsResizingSwarm] = useState(false);
     const [activeSkillsList, setActiveSkillsList] = useState([]);
     const [isFullWindow, setIsFullWindow] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1200);
     const isDragging = dragCounter > 0;
@@ -350,6 +370,7 @@ export function NormalModeLayout({
     const chatContainerRef = useRef(null);
     const workspaceContainerRef = useRef(null);
     const terminalAsideRef = useRef(null);
+    const swarmAsideRef = useRef(null);
     const [chatPanelWidthPx, setChatPanelWidthPx] = useState(800);
 
     useEffect(() => {
@@ -375,6 +396,11 @@ export function NormalModeLayout({
     const handleStartTerminalResize = (e) => {
         e.preventDefault();
         setIsResizingTerminal(true);
+    };
+
+    const handleStartSwarmResize = (e) => {
+        e.preventDefault();
+        setIsResizingSwarm(true);
     };
 
     useEffect(() => {
@@ -453,6 +479,172 @@ export function NormalModeLayout({
             window.removeEventListener('mouseup', handleMouseUp);
         };
     }, [isResizingPanel]);
+
+    useEffect(() => {
+        if (!isResizingSwarm) return;
+
+        const prevCursor = document.body.style.cursor;
+        const prevUserSelect = document.body.style.userSelect;
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
+
+        const handleMouseMove = (e) => {
+            const containerRect = workspaceContainerRef.current?.getBoundingClientRect();
+            const containerWidth = containerRect ? containerRect.width : window.innerWidth;
+            const containerRight = containerRect ? containerRect.right : window.innerWidth;
+            const swarmRight = swarmAsideRef.current
+                ? swarmAsideRef.current.getBoundingClientRect().right
+                : containerRight;
+
+            const minChatWidthPx = 320;
+            const minSwarmWidthPx = 280;
+            const maxSwarmWidthPx = Math.max(minSwarmWidthPx, containerWidth - minChatWidthPx - 6);
+
+            const newWidth = Math.min(
+                maxSwarmWidthPx,
+                Math.max(minSwarmWidthPx, swarmRight - e.clientX)
+            );
+            setSwarmWidthPx(Math.round(newWidth));
+        };
+
+        const handleMouseUp = () => {
+            setIsResizingSwarm(false);
+        };
+
+        window.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', handleMouseUp);
+        return () => {
+            document.body.style.cursor = prevCursor;
+            document.body.style.userSelect = prevUserSelect;
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+        };
+    }, [isResizingSwarm]);
+
+    const fetchSwarmStatus = async (showSpinner = false) => {
+        if (showSpinner) setIsRefreshingSwarm(true);
+        try {
+            const data = await getSwarmAgents(30);
+            if (data) {
+                setSwarmData({
+                    jobs: Array.isArray(data.jobs) ? data.jobs : [],
+                    subchats: Array.isArray(data.subchats) ? data.subchats : [],
+                    running_count: Number(data.running_count || 0),
+                });
+            }
+        } catch (err) {
+            console.debug('Failed fetching swarm agents:', err);
+        } finally {
+            if (showSpinner) setIsRefreshingSwarm(false);
+        }
+    };
+
+    const handleCancelSwarmJob = async (jobId) => {
+        if (!jobId) return;
+        try {
+            if (onCancelSubAgent) {
+                onCancelSubAgent(jobId);
+            } else {
+                await cancelLiveJob(jobId);
+            }
+        } catch (err) {
+            console.error('Failed to cancel swarm job:', err);
+        } finally {
+            setTimeout(() => fetchSwarmStatus(false), 300);
+        }
+    };
+
+    const handleCancelSwarmSubchat = async (subchatId) => {
+        if (!subchatId) return;
+        try {
+            await cancelSubchat(subchatId);
+        } catch (err) {
+            console.error('Failed to stop swarm subagent:', err);
+        } finally {
+            setTimeout(() => fetchSwarmStatus(false), 300);
+        }
+    };
+
+    const mergedSwarm = useMemo(() => {
+        const jobMap = new Map();
+        const subchatMap = new Map();
+
+        for (const job of swarmData.jobs || []) {
+            if (job?.job_id) jobMap.set(job.job_id, job);
+        }
+        for (const subchat of swarmData.subchats || []) {
+            if (subchat?.id) subchatMap.set(subchat.id, subchat);
+        }
+
+        const collectFromMessages = (threadId, msgList) => {
+            if (!Array.isArray(msgList)) return;
+            for (const msg of msgList) {
+                for (const block of msg?.blocks || []) {
+                    if (block?.type === 'voice_subagent' && block.job_id) {
+                        const existing = jobMap.get(block.job_id);
+                        if (!existing) {
+                            jobMap.set(block.job_id, {
+                                job_id: block.job_id,
+                                thread_id: threadId || null,
+                                task: block.task || 'Background subagent task',
+                                status: block.status || 'running',
+                                mode: 'background',
+                                started_at: msg.timestamp || new Date().toISOString(),
+                                events: Array.isArray(block.events)
+                                    ? block.events.map((e) => (typeof e === 'string' ? { message: e } : e))
+                                    : block.latest_event
+                                        ? [{ message: block.latest_event }]
+                                        : [],
+                                result: block.result || null,
+                            });
+                        } else if (block.status === 'running' && existing.status !== 'running') {
+                            // keep server status if already completed/cancelled
+                        }
+                    } else if (block?.type === 'subagent') {
+                        const sid = block.subchatId || (block.id ? (String(block.id).startsWith('subchat_') ? block.id : `subchat_${block.id}`) : null);
+                        if (!sid) continue;
+                        const existing = subchatMap.get(sid);
+                        if (!existing) {
+                            subchatMap.set(sid, {
+                                id: sid,
+                                parent_thread_id: threadId || null,
+                                title: block.description || block.name || 'Subagent task',
+                                subagent_type: block.name || 'subagent',
+                                subagent_status: block.status || 'running',
+                                updated_at: msg.timestamp || new Date().toISOString(),
+                            });
+                        } else if (!existing.subagent_status && block.status) {
+                            subchatMap.set(sid, { ...existing, subagent_status: block.status });
+                        }
+                    }
+                }
+            }
+        };
+
+        for (const [tid, threadMsgs] of Object.entries(sessionsByThread || {})) {
+            collectFromMessages(tid, threadMsgs);
+        }
+        collectFromMessages(currentThreadId, messages);
+
+        const jobs = Array.from(jobMap.values());
+        const subchats = Array.from(subchatMap.values());
+        const runningCount =
+            jobs.filter((j) => j.status === 'running' || j.status === 'queued').length +
+            subchats.filter((s) => s.subagent_status === 'running').length;
+
+        return { jobs, subchats, runningCount };
+    }, [swarmData, sessionsByThread, currentThreadId, messages]);
+
+    const runningSwarmCount = mergedSwarm.runningCount;
+
+    useEffect(() => {
+        fetchSwarmStatus(false);
+        const intervalMs = isSwarmPanelOpen || isLoading || runningSwarmCount > 0 ? 2000 : 6000;
+        const timer = setInterval(() => {
+            fetchSwarmStatus(false);
+        }, intervalMs);
+        return () => clearInterval(timer);
+    }, [isSwarmPanelOpen, isLoading, runningSwarmCount]);
 
     useEffect(() => {
         let isMounted = true;
@@ -573,6 +765,28 @@ export function NormalModeLayout({
                             </button>
                         );
                     })()}
+                    <button
+                        onClick={() => setIsSwarmPanelOpen(prev => !prev)}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className={`relative p-2 rounded-lg transition-colors ${isSwarmPanelOpen
+                            ? 'bg-neutral-700 text-white'
+                            : runningSwarmCount > 0
+                                ? 'text-emerald-400 hover:bg-neutral-800 hover:text-emerald-300'
+                                : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
+                            }`}
+                        title={
+                            runningSwarmCount > 0
+                                ? `Swarm (${runningSwarmCount} background subagent${runningSwarmCount === 1 ? '' : 's'} running)`
+                                : "Swarm (Background Subagents)"
+                        }
+                    >
+                        <Network size={16} />
+                        {runningSwarmCount > 0 && (
+                            <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-emerald-500 text-neutral-950 text-[9px] font-bold flex items-center justify-center shadow-[0_0_8px_rgba(16,185,129,0.6)]">
+                                {runningSwarmCount}
+                            </span>
+                        )}
+                    </button>
                     <button
                         onClick={onToggleFloating}
                         onMouseDown={(e) => e.stopPropagation()}
@@ -1406,6 +1620,45 @@ export function NormalModeLayout({
                                 className="h-full bg-neutral-950 flex flex-col overflow-hidden shrink-0 min-w-0"
                             >
                                 <LiveCamoufoxPanel threadId={currentThreadId} onClose={() => setIsBrowserPanelOpen(false)} />
+                            </motion.aside>
+                        )}
+                    </AnimatePresence>
+
+                    {/* Draggable Swarm Divider Handle */}
+                    {isSwarmPanelOpen && (
+                        <div
+                            onMouseDown={handleStartSwarmResize}
+                            className="w-1.5 hover:w-2 bg-neutral-800/80 hover:bg-emerald-500/80 cursor-col-resize h-full shrink-0 transition-colors z-30 flex items-center justify-center group"
+                            title="Drag to resize swarm panel"
+                        >
+                            <div className="h-8 w-0.5 bg-neutral-600 group-hover:bg-emerald-200 rounded-full" />
+                        </div>
+                    )}
+
+                    {/* Swarm Background Subagents Panel */}
+                    <AnimatePresence>
+                        {isSwarmPanelOpen && (
+                            <motion.aside
+                                ref={swarmAsideRef}
+                                initial={{ width: 0, opacity: 0 }}
+                                animate={{ width: swarmWidthPx, opacity: 1 }}
+                                exit={{ width: 0, opacity: 0 }}
+                                transition={isResizingSwarm ? { duration: 0 } : { type: 'spring', stiffness: 300, damping: 30 }}
+                                className="h-full bg-neutral-950 border-l border-neutral-800 flex flex-col overflow-hidden shrink-0"
+                            >
+                                <SwarmPanel
+                                    currentThreadId={currentThreadId}
+                                    jobs={mergedSwarm.jobs}
+                                    subchats={mergedSwarm.subchats}
+                                    runningCount={runningSwarmCount}
+                                    isRefreshing={isRefreshingSwarm}
+                                    onRefresh={() => fetchSwarmStatus(true)}
+                                    onCancelJob={handleCancelSwarmJob}
+                                    onCancelSubchat={handleCancelSwarmSubchat}
+                                    onOpenSubchat={openSubchat}
+                                    onSelectThread={onSelectThread}
+                                    onClose={() => setIsSwarmPanelOpen(false)}
+                                />
                             </motion.aside>
                         )}
                     </AnimatePresence>

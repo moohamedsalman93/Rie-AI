@@ -65,7 +65,9 @@ from app.database import (
     get_threads,
     get_thread_messages,
     get_subchats,
+    get_recent_subchats,
     get_thread_info,
+    update_subagent_status,
     fork_thread_messages,
     delete_thread,
     clear_all_history,
@@ -532,6 +534,35 @@ async def chat_cancel(data: CancelRequest):
         return {"status": "ignored", "message": f"No active run found for thread {data.thread_id}"}
 
 
+@router.get("/jobs")
+async def list_jobs_endpoint(
+    thread_id: Optional[str] = Query(None),
+    limit: int = Query(30, ge=1, le=100),
+):
+    """List background subagent jobs tracked by JobManager."""
+    from app.job_manager import job_manager
+    jobs = job_manager.list_jobs(thread_id=thread_id, limit=limit)
+    return {"jobs": [j.to_dict() for j in jobs]}
+
+
+@router.get("/swarm/agents")
+async def list_swarm_agents_endpoint(
+    limit: int = Query(30, ge=1, le=100),
+):
+    """List running and recent background subagent jobs and subchat threads."""
+    from app.job_manager import job_manager
+    jobs = [j.to_dict() for j in job_manager.list_jobs(limit=limit)]
+    subchats = await run_in_threadpool(get_recent_subchats, limit)
+    running_count = sum(1 for j in jobs if j.get("status") == "running") + sum(
+        1 for s in subchats if s.get("subagent_status") == "running"
+    )
+    return {
+        "jobs": jobs,
+        "subchats": subchats,
+        "running_count": running_count,
+    }
+
+
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_live_job_endpoint(job_id: str):
     """
@@ -543,6 +574,21 @@ async def cancel_live_job_endpoint(job_id: str):
     if job_cancelled or agent_cancelled:
         return {"status": "success", "job_id": job_id, "cancelled": True}
     return {"status": "ignored", "job_id": job_id, "cancelled": False}
+
+
+@router.post("/subchats/{subchat_id}/cancel")
+async def cancel_subchat_endpoint(subchat_id: str):
+    """
+    Stop a running subchat subagent and cancel its active agent run.
+    """
+    info = await run_in_threadpool(get_thread_info, subchat_id)
+    await run_in_threadpool(update_subagent_status, subchat_id, "cancelled")
+    cancelled = await agent_manager.cancel_run(subchat_id)
+    parent_id = info.get("parent_thread_id") if isinstance(info, dict) else None
+    if parent_id:
+        parent_cancelled = await agent_manager.cancel_run(parent_id)
+        cancelled = cancelled or parent_cancelled
+    return {"status": "success", "subchat_id": subchat_id, "cancelled": bool(cancelled)}
 
 
 @router.get("/chat/threads/{thread_id}/context")

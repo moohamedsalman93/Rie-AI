@@ -1359,6 +1359,45 @@ def get_subchats(parent_thread_id: str) -> List[Dict[str, Any]]:
     return subchats
 
 
+def get_recent_subchats(limit: int = 30) -> List[Dict[str, Any]]:
+    """Get running and recent child subchats across all parent threads."""
+    db_path = get_db_path()
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    cursor.execute(
+        """
+        SELECT t.*,
+               p.title AS parent_title,
+               (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id) AS message_count
+        FROM threads t
+        LEFT JOIN threads p ON p.id = t.parent_thread_id
+        WHERE t.thread_type = 'subchat'
+        ORDER BY CASE WHEN t.subagent_status = 'running' THEN 0 ELSE 1 END, t.updated_at DESC
+        LIMIT ?
+        """,
+        (limit,),
+    )
+    rows = cursor.fetchall()
+    subchats = []
+    for r in rows:
+        subchats.append({
+            "id": r["id"],
+            "title": r["title"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+            "parent_thread_id": r["parent_thread_id"],
+            "parent_title": r["parent_title"],
+            "thread_type": r["thread_type"] or "subchat",
+            "subagent_type": r["subagent_type"],
+            "subagent_status": r["subagent_status"] or "completed",
+            "message_count": int(r["message_count"] or 0),
+        })
+    conn.close()
+    return subchats
+
+
 def get_thread_info(thread_id: str) -> Optional[Dict[str, Any]]:
     """Get details for a single thread including parent and subagent metadata."""
     db_path = get_db_path()
