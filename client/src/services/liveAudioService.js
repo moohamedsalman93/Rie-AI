@@ -71,7 +71,9 @@ function base64ToFloat32(base64) {
  * noise suppression and 16kHz PCM streaming, including on desktop.
  */
 export class LiveAudioRecorder {
-  constructor() {
+  constructor(onCaptureError = (message) => console.error(message)) {
+    this.onCaptureError = onCaptureError;
+    this.captureTimer = null;
     this.isActive = false;
     this.isRecording = false;
     this.isMuted = false;
@@ -135,22 +137,12 @@ export class LiveAudioRecorder {
         await this.audioContext.resume();
       }
       if (generation !== this.generation) return;
-      console.log("[LiveAudioRecorder] Microphone opened. AudioContext sampleRate:", this.audioContext.sampleRate);
-      this.sourceNode = this.audioContext.createMediaStreamSource(stream);
-
-      // 32ms packets (512 samples) keep capture latency imperceptible while
-      // reducing WebSocket JSON serialization frequency and main-thread event churn.
-      this.processorNode = this.audioContext.createScriptProcessor(512, 1, 1);
-
-      this.processorNode.onaudioprocess = (e) => {
+      const context = this.audioContext;
+      let lastFrameAt;
+      const capture = (inputData) => {
         // A queued callback from before mute must not leak into a new stream.
-        if (generation !== this.generation || !this.isRecording || this.isMuted) return;
-
-        const actualRate = e.inputBuffer?.sampleRate || this.audioContext?.sampleRate || 16000;
-        let inputData = e.inputBuffer.getChannelData(0);
-        if (actualRate !== 16000) {
-          inputData = downsampleTo16k(inputData, actualRate);
-        }
+        if (generation !== this.generation || !this.isRecording || this.isMuted || !inputData?.length) return;
+        lastFrameAt = performance.now();
 
         // Compute RMS volume for the visualizer, never as a speech/noise gate.
         let sum = 0;
@@ -166,12 +158,84 @@ export class LiveAudioRecorder {
         this.onChunkCallback?.(arrayBufferToBase64(pcmBuffer), rms);
       };
 
+      // Older WebViews can lack AudioWorklet or block loading its module.
+      // Reuse the same echo-cancelled stream if the legacy path is needed.
+      const legacyProcessor = () => {
+        const node = context.createScriptProcessor(512, 1, 1);
+        node.onaudioprocess = ({ inputBuffer }) => {
+          const rate = inputBuffer.sampleRate || context.sampleRate || 16000;
+          capture(downsampleTo16k(inputBuffer.getChannelData(0), rate));
+        };
+        return node;
+      };
+
+      // A WebView may accept the graph yet never call process(). Monitor
+      // delivery, not amplitude: packets of digital silence are valid audio.
+      const stallMs = 2000;
+      const watchCapture = () => {
+        clearTimeout(this.captureTimer);
+        lastFrameAt = performance.now();
+        const check = () => {
+          if (generation !== this.generation || !this.isRecording || this.isMuted) return;
+          const remaining = stallMs - (performance.now() - lastFrameAt);
+          if (remaining > 0) {
+            this.captureTimer = setTimeout(check, Math.ceil(remaining));
+          } else {
+            recoverCapture();
+          }
+        };
+        this.captureTimer = setTimeout(check, stallMs);
+      };
+      const recoverCapture = () => {
+        if (generation !== this.generation || !this.isRecording || this.isMuted) return;
+        if (this.processorNode?.port && context.createScriptProcessor) {
+          try {
+            console.warn("[LiveAudioRecorder] Worklet stopped delivering audio. Switching processors.");
+            this.sourceNode.disconnect();
+            this.disconnectProcessor();
+            this.processorNode = legacyProcessor();
+            this.sourceNode.connect(this.processorNode);
+            this.processorNode.connect(this.muteGain);
+            watchCapture();
+            return;
+          } catch (error) {
+            console.warn("[LiveAudioRecorder] Could not restart capture.", error);
+          }
+        }
+        this.stop();
+        this.onCaptureError("No audio frames arrived from your microphone. Check your input device and retry voice.");
+      };
+      if (context.audioWorklet && window.AudioWorkletNode) {
+        try {
+          const url = new URL("./liveAudioRecorder.worklet.js?no-inline", import.meta.url);
+          await context.audioWorklet.addModule(url.href);
+          if (generation !== this.generation) return;
+          const node = new window.AudioWorkletNode(context, "rie-live-microphone", {
+            channelCount: 1,
+            channelCountMode: "explicit",
+          });
+          this.processorNode = node;
+          node.port.onmessage = ({ data }) => {
+            if (node === this.processorNode) capture(data);
+          };
+          node.onprocessorerror = () => {
+            if (node === this.processorNode) recoverCapture();
+          };
+        } catch (error) {
+          if (generation !== this.generation) return;
+          if (!context.createScriptProcessor) throw error;
+          console.warn("[LiveAudioRecorder] AudioWorklet unavailable, using legacy capture.", error);
+        }
+      }
+      this.processorNode ??= legacyProcessor();
+      this.sourceNode = context.createMediaStreamSource(stream);
       this.sourceNode.connect(this.processorNode);
-      this.muteGain = this.audioContext.createGain();
+      this.muteGain = context.createGain();
       this.muteGain.gain.value = 0;
       this.processorNode.connect(this.muteGain);
-      this.muteGain.connect(this.audioContext.destination);
+      this.muteGain.connect(context.destination);
       this.isRecording = true;
+      watchCapture();
     } catch (error) {
       // Rejection from an obsolete permission/resume request is not a failure
       // of the current stream, and must not close a newer microphone.
@@ -198,18 +262,30 @@ export class LiveAudioRecorder {
     this.onChunkCallback = this.onVolumeCallback = null;
   }
 
-  releaseMicrophone() {
-    this.generation += 1;
-    this.startPromise = null;
-    this.isRecording = false;
-
+  disconnectProcessor() {
     if (this.processorNode) {
-      this.processorNode.onaudioprocess = null;
+      if (this.processorNode.port) {
+        this.processorNode.port.onmessage = null;
+        this.processorNode.port.close();
+        this.processorNode.onprocessorerror = null;
+      } else {
+        this.processorNode.onaudioprocess = null;
+      }
       try {
         this.processorNode.disconnect();
       } catch {}
       this.processorNode = null;
     }
+  }
+
+  releaseMicrophone() {
+    this.generation += 1;
+    this.startPromise = null;
+    this.isRecording = false;
+    clearTimeout(this.captureTimer);
+    this.captureTimer = null;
+
+    this.disconnectProcessor();
     if (this.muteGain) {
       try {
         this.muteGain.disconnect();
@@ -393,9 +469,11 @@ export class LiveVoiceSession {
     this.onJobUpdate = options.onJobUpdate || (() => {});
     this.onError = options.onError || (() => {});
     this.onVolumes = options.onVolumes || (() => {});
-    this.enableSmartVoiceGate = options.enableSmartVoiceGate ?? ENABLE_SMART_VOICE_GATE;
+    const savedGateMode = typeof localStorage !== "undefined" ? localStorage.getItem("rie_gate_mode") : null;
+    this.onlyMyVoice = savedGateMode === "owner" || options.gateMode === "owner";
+    this.enableSmartVoiceGate = !this.onlyMyVoice && (options.enableSmartVoiceGate ?? ENABLE_SMART_VOICE_GATE);
     this.onGateDecision = options.onGateDecision || (() => {});
-    this.recorder = new LiveAudioRecorder();
+    this.recorder = new LiveAudioRecorder((message) => this.fail(message));
     this.player = new LiveAudioPlayer();
     this.ws = null;
     this.isConnected = false;
@@ -415,7 +493,6 @@ export class LiveVoiceSession {
     this.disconnectMaxTimer = null;
 
     if (this.enableSmartVoiceGate) {
-      const savedGateMode = typeof localStorage !== "undefined" ? localStorage.getItem("rie_gate_mode") : null;
       const effectiveGateMode = options.gateMode || savedGateMode || "drop";
       this.smartVoiceGate = new SmartVoiceGate({
         mode: effectiveGateMode,
@@ -504,6 +581,7 @@ export class LiveVoiceSession {
     if (this.stopped) return this.isMuted;
     const version = ++this.microphoneVersion;
     this.isMuted = Boolean(muted);
+    if (this.onlyMyVoice) this.onGateDecision({ ownerState: "filtering" });
     this.microphoneStarting = !this.isMuted && this.ready;
     const change = this.recorder.setMuted(this.isMuted);
     if (this.isMuted) {
@@ -538,7 +616,7 @@ export class LiveVoiceSession {
     return new Promise((resolve, reject) => {
       this.resolveStart = resolve;
       this.rejectStart = reject;
-      this.setupTimer = setTimeout(() => this.fail("Voice connection timed out. Please try again."), 20000);
+      this.setupTimer = setTimeout(() => this.fail("Voice connection timed out. Please try again."), this.onlyMyVoice ? 300000 : 20000);
       try {
         this.player.init((volume) => this.emitVolume("assistantVolume", volume));
         this.player.onIdle = () => {
@@ -552,6 +630,12 @@ export class LiveVoiceSession {
           this.updateStatus();
         };
         const params = new URLSearchParams({ voice: this.voice });
+        if (this.onlyMyVoice) {
+          if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(API_BASE_URL).hostname)) {
+            throw new Error("Only My Voice requires the local Rie backend.");
+          }
+          params.set("only_my_voice", "true");
+        }
         if (this.threadId) params.set("thread_id", this.threadId);
         const token = getAppToken();
         if (token) params.set("token", token);
@@ -590,8 +674,12 @@ export class LiveVoiceSession {
           this.handleMessage(msg);
         };
         ws.onerror = () => this.fail("Could not connect to voice. Check the backend and Gemini API key.");
-        ws.onclose = () => {
-          if (!this.stopped) this.fail("Voice connection ended. Start a new session to reconnect.");
+        ws.onclose = (event) => {
+          if (this.stopped) return;
+          const timedOut = event?.code === 1011 && /ping timeout/i.test(event.reason || "");
+          this.fail(timedOut
+            ? "The local voice connection timed out. Retry to reconnect."
+            : "Voice connection ended. Start a new session to reconnect.");
         };
       } catch (error) {
         this.fail(error.message || "Could not start voice.");
@@ -663,7 +751,9 @@ export class LiveVoiceSession {
     if (this.enableSmartVoiceGate && this.smartVoiceGate) {
       this.smartVoiceGate.startSession({ threadId: this.threadId, voice: this.voice });
     }
-    console.log("[LiveVoice] Live session microphone active. Smart Voice Gate running:", Boolean(this.smartVoiceGate));
+    console.info("[LiveVoice] Microphone policy:", this.onlyMyVoice
+      ? "Only My Voice (local separation confirmed)"
+      : this.smartVoiceGate ? "Speaker gate" : "Unfiltered");
 
     // Dispatch protected command audio captured during verification and connection handoff
     if (this.pendingTransitionAudio) {
@@ -704,7 +794,18 @@ export class LiveVoiceSession {
 
   handleMessage(msg) {
     switch (msg.type) {
+      case "owner_status":
+        if (this.onlyMyVoice && !this.isMuted) {
+          this.onGateDecision({ ownerState: msg.state });
+          console.debug("[LiveVoice] Local voice filter:", msg.state);
+        }
+        break;
       case "ready":
+        if (this.onlyMyVoice && msg.only_my_voice !== true) {
+          this.fail("Only My Voice is unavailable. Update the local backend before speaking.");
+          return;
+        }
+        if (this.onlyMyVoice) this.onGateDecision({ ownerState: "filtering" });
         void this.startMicrophone();
         break;
       case "audio": {

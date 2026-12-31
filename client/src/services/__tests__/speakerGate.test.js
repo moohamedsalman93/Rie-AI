@@ -50,6 +50,14 @@ describe("SpeakerGate", () => {
     vi.restoreAllMocks();
   });
 
+  it("ignores isolated full-scale impulses across consecutive frames", () => {
+    const click = makeFakeChunk(512, 0);
+    new DataView(click.buffer).setInt16(10, 32767, true);
+    for (let i = 0; i < 4; i++) gate.processAudioChunk(click);
+    expect(gate.state).toBe(GATE_STATES.IDLE);
+    expect(mockVerificationService.verifyPCM).not.toHaveBeenCalled();
+  });
+
   it("initializes in IDLE state with configured capacity and default DROP mode", () => {
     expect(gate.state).toBe(GATE_STATES.IDLE);
     expect(gate.mode).toBe("drop");

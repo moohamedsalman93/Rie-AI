@@ -41,7 +41,11 @@ from app.url_preview import (
 from app.scheduler import scheduler_manager, SCHEDULE_INTENTS
 from app.scheduler_tools import SCHEDULER_TOOLS
 from app.config import settings
-from app.windows_tools import WINDOWS_TOOLS
+import sys
+if sys.platform == "win32":
+    from app.windows_tools import WINDOWS_TOOLS
+else:
+    WINDOWS_TOOLS = []
 from app.browser import LANGGRAPH_BROWSER_TOOLS
 from app.ltm_tools import LTM_TOOLS
 from app.mcp_registry_tools import MCP_REGISTRY_TOOLS
@@ -126,7 +130,10 @@ from fastapi.concurrency import run_in_threadpool
 import io
 import base64
 
+from app.personal import router as personal_router, learn_statement
+
 router = APIRouter()
+router.include_router(personal_router)
 logger = logging.getLogger(__name__)
 
 _friend_stream_lock = asyncio.Lock()
@@ -973,7 +980,6 @@ async def get_settings():
         agent_orchestration_mode=settings.AGENT_ORCHESTRATION_MODE,
         hitl_enabled=settings.HITL_ENABLED,
         hitl_mode=settings.HITL_MODE,
-        summarization_trigger_tokens=settings.SUMMARIZATION_TRIGGER_TOKENS,
         summarization_keep_messages=settings.SUMMARIZATION_KEEP_MESSAGES,
         
         langsmith_tracing=settings.LANGSMITH_TRACING,
@@ -1052,7 +1058,7 @@ async def update_settings(data: SettingsUpdate):
         "AZURE_FOUNDRY_MODEL", "AZURE_FOUNDRY_BASE_URL", "AZURE_FOUNDRY_ENDPOINT",
         "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL", "GLM_MODEL", "GLM_BASE_URL",
         "MCP_SERVERS", "WINDOW_MODE", "CHAT_MODE", "CODING_MODE", "SPEED_MODE", "AGENT_ORCHESTRATION_MODE", "HITL_ENABLED", "HITL_MODE",
-        "SUMMARIZATION_TRIGGER_TOKENS", "SUMMARIZATION_KEEP_MESSAGES",
+        "SUMMARIZATION_KEEP_MESSAGES",
         "LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT", "LANGSMITH_ENDPOINT",
         "GEMINI_LIVE_VOICE", "WAKE_WORD_ENABLED", "SHARE_LOCATION", "EXCLUDE_FROM_CAPTURE", "CAPTURE_SCREEN_AS_TEXT", "FLOATING_CHAT_OPACITY", "SHOW_BUBBLE", "RIE_ACCESS_TOKEN",
 
@@ -1101,17 +1107,6 @@ async def update_settings(data: SettingsUpdate):
         if mode not in {"disable", "always", "let_decide"}:
             raise HTTPException(status_code=400, detail="HITL_MODE must be 'disable', 'always' or 'let_decide'")
         value_to_store = mode
-    elif data.key == "SUMMARIZATION_TRIGGER_TOKENS":
-        try:
-            val = int(float(data.value))
-            if val < 1000:
-                raise ValueError()
-            value_to_store = str(val)
-        except (TypeError, ValueError):
-            raise HTTPException(
-                status_code=400,
-                detail="SUMMARIZATION_TRIGGER_TOKENS must be an integer >= 1000",
-            )
     elif data.key == "SUMMARIZATION_KEEP_MESSAGES":
         try:
             val = int(float(data.value))
@@ -1920,6 +1915,8 @@ async def get_screenshot():
     """
     Capture a screenshot of the current screen.
     """
+    if sys.platform != "win32":
+        raise HTTPException(501, "Desktop capture requires Windows")
     from app.windows_tools import desktop
     try:
         # Use run_in_threadpool because pg.screenshot is blocking
@@ -1941,6 +1938,8 @@ async def get_desktop_text():
     """
     Get the text/UIA representation of the current screen/desktop
     """
+    if sys.platform != "win32":
+        raise HTTPException(501, "UI Automation requires Windows")
     from app.windows_tools import state_tool
     try:
         text = await run_in_threadpool(state_tool, use_vision=False, use_dom=False)
@@ -2954,6 +2953,8 @@ async def _chat_stream_with_url_previews(
     skill_ids: Optional[List[str]] = None,
 ) -> AsyncIterator[str]:
     """Emit URL preview SSE events, enrich the user message, then stream the agent."""
+    if not friend_target_id:
+        await run_in_threadpool(learn_statement, message)
     agent_message = message
     urls = extract_urls(message)
     if urls:

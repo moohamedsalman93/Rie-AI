@@ -78,6 +78,16 @@ describe("voice in the chat timeline", () => {
     expect(html).not.toContain("Transcript &amp; activity");
   });
 
+  it("distinguishes blocked microphone audio from audio sent to the agent", () => {
+    for (const [state, label] of [["silent", "No mic signal"], ["unmatched", "No voice match"],
+      ["backlog", "Filter catching up"], ["verified", "Voice sent"]]) {
+      const html = renderToStaticMarkup(<VoiceControls status="listening" ownerState={state} />);
+      expect(html).toContain("Only My Voice");
+      expect(html).toContain(label);
+      if (state !== "verified") expect(html).not.toContain("Voice sent");
+    }
+  });
+
   it("does not hide pending replies or playback behind microphone-off status", () => {
     for (const [status, label] of [["thinking", "Rie is thinking"], ["speaking", "Rie is speaking"]]) {
       const html = renderToStaticMarkup(<VoiceControls status={status} isMuted />);

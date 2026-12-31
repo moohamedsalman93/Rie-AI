@@ -46,6 +46,35 @@ describe("voice session lifecycle and event flow", () => {
     vi.useRealTimers();
   });
 
+  it("refuses microphone and handoff audio without local owner mode acknowledgement", async () => {
+    session = new LiveVoiceSession({ ...callbacks, gateMode: "owner", transitionAudio: "AAAA" });
+    const started = session.start();
+    expect(Socket.latest.url).toContain("only_my_voice=true");
+    Socket.latest.onopen();
+    Socket.latest.receive({ type: "ready" });
+    await expect(started).rejects.toThrow(/Only My Voice/);
+    expect(session.recorder.start).not.toHaveBeenCalled();
+    expect(Socket.latest.send).not.toHaveBeenCalled();
+  });
+
+  it("requires local separation even when the normal speaker gate is disabled", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => "owner" });
+    session = new LiveVoiceSession({ ...callbacks, enableSmartVoiceGate: false });
+    const started = session.start();
+    expect(Socket.latest.url).toContain("only_my_voice=true");
+    Socket.latest.onopen();
+    Socket.latest.receive({ type: "ready", only_my_voice: true });
+    await started;
+    expect(session.recorder.start).toHaveBeenCalledOnce();
+  });
+
+  it("ends a silent capture failure with an actionable error", async () => {
+    await connect();
+    session.recorder.onCaptureError("No audio frames arrived from your microphone.");
+    expect(callbacks.onError).toHaveBeenCalledWith(expect.stringContaining("No audio frames"));
+    expect(Socket.latest.close).toHaveBeenCalledOnce();
+  });
+
   async function connect() {
     const started = session.start();
     Socket.latest.onopen();
@@ -207,6 +236,29 @@ describe("voice session lifecycle and event flow", () => {
     expect(callbacks.onError).not.toHaveBeenCalled();
     expect(session.stopped).toBe(false);
     expect(session.isMuted).toBe(true);
+  });
+
+  it("distinguishes a local keepalive timeout from a normal call ending", async () => {
+    await connect();
+    Socket.latest.onclose({ code: 1011, reason: "keepalive ping timeout" });
+    expect(callbacks.onError).toHaveBeenCalledWith(expect.stringMatching(/timed out/i));
+    expect(session.recorder.stop).toHaveBeenCalledOnce();
+  });
+
+  it("clears a voice match on mute and ignores late decisions while muted", async () => {
+    const onGateDecision = vi.fn();
+    session = new LiveVoiceSession({ ...callbacks, gateMode: "owner", onGateDecision });
+    const started = session.start();
+    Socket.latest.onopen();
+    Socket.latest.receive({ type: "ready", only_my_voice: true });
+    await started;
+    Socket.latest.receive({ type: "owner_status", state: "verified" });
+    expect(onGateDecision).toHaveBeenLastCalledWith({ ownerState: "verified" });
+    session.toggleMute();
+    Socket.latest.receive({ type: "owner_status", state: "verified" });
+    expect(onGateDecision).toHaveBeenLastCalledWith({ ownerState: "filtering" });
+    expect(Socket.latest.send).toHaveBeenCalledWith(JSON.stringify({ type: "audio_end" }));
+    expect(Socket.latest.close).not.toHaveBeenCalled();
   });
 
   it("cleans up on unexpected close and ignores late events", async () => {

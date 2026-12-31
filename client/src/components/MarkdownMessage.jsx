@@ -1,7 +1,6 @@
 import React, { memo, useState, useCallback, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { useTypewriter } from '../hooks/useTypewriter';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { atomDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check } from 'lucide-react';
@@ -66,7 +65,7 @@ const CodeBlock = memo(({ language, codeString, isStreaming, ...props }) => {
 CodeBlock.displayName = 'CodeBlock';
 
 function MarkdownMessageImpl({ content, className = "", isStreaming = false, onSend, onAction }) {
-  const displayedText = useTypewriter(content, isStreaming);
+
 
   const handleOpenExternalUrl = useCallback(async (event, href) => {
     if (!href) return;
@@ -222,7 +221,7 @@ function MarkdownMessageImpl({ content, className = "", isStreaming = false, onS
         remarkPlugins={[remarkGfm]}
         components={components}
       >
-        {displayedText}
+        {content}
       </ReactMarkdown>
     </div>
   );

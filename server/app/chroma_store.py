@@ -3,6 +3,8 @@ Chroma-backed store adapter matching LangGraph store interface (put/get/search).
 Used for LTM to support preferences, emails, notes, etc. with semantic search.
 Bundled mode uses Chroma's ONNX MiniLM (same 384-dim vectors as all-MiniLM-L6-v2; no PyTorch).
 """
+import sqlite3
+from contextlib import closing
 import logging
 import math
 from hashlib import blake2b
@@ -143,7 +145,7 @@ class ChromaStore:
         self._embed_fn = _get_embedding_function()
         self._client = None
         self._collection_cache: dict[str, Any] = {}
-        self._fallback_docs: dict[str, dict[str, dict[str, str]]] = {}
+        self._fallback_path = Path(persist_path) / "local.sqlite"
         try:
             import chromadb  # Local import so missing ONNX does not crash module import.
 
@@ -151,16 +153,30 @@ class ChromaStore:
             logger.info("Chroma persistent client initialized at %s", persist_path)
         except Exception as exc:
             logger.warning(
-                "Chroma unavailable (%s). Using in-process fallback memory store.",
+                "Chroma unavailable (%s). Using local SQLite fallback memory store.",
                 exc,
             )
+
+    def _local(self):
+        self._fallback_path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self._fallback_path)
+        db.execute("CREATE TABLE IF NOT EXISTS facts(ns TEXT,id TEXT,content TEXT,category TEXT,PRIMARY KEY(ns,id))")
+        return db
+
+    def entries(self, namespace):
+        coll = self._collection(namespace)
+        if self._client is None:
+            return list(coll.values())
+        rows = coll.get(include=["documents", "metadatas"])
+        return [{"key": key, "content": doc, "category": (meta or {}).get("category") or "general"}
+                for key, doc, meta in zip(rows["ids"], rows["documents"], rows["metadatas"])]
 
     def _collection(self, namespace: Sequence[str]):
         name = _namespace_to_collection_name(namespace)
         if self._client is None:
-            if name not in self._fallback_docs:
-                self._fallback_docs[name] = {}
-            return self._fallback_docs[name]
+            with closing(self._local()) as db:
+                return {k: {"content": c, "category": cat, "key": k} for k, c, cat in
+                        db.execute("SELECT id, content, category FROM facts WHERE ns=?", (name,))}
         if name not in self._collection_cache:
             # Use metadata (legacy) instead of configuration to avoid Chroma type mismatch
             # when loading existing collections (CollectionConfigurationInterface vs Internal)
@@ -177,7 +193,9 @@ class ChromaStore:
         content = value.get("content", "")
         category = value.get("category", "")
         if self._client is None:
-            coll[key] = {"content": content, "category": category}
+            with closing(self._local()) as db, db:
+                db.execute("INSERT OR REPLACE INTO facts VALUES(?,?,?,?)",
+                           (_namespace_to_collection_name(namespace), key, content, category))
             return
         # Chroma upserts by id; same id replaces previous
         coll.upsert(
@@ -217,7 +235,9 @@ class ChromaStore:
         """Delete an item by key."""
         coll = self._collection(namespace)
         if self._client is None:
-            return coll.pop(key, None) is not None
+            with closing(self._local()) as db, db:
+                return bool(db.execute("DELETE FROM facts WHERE ns=? AND id=?",
+                                       (_namespace_to_collection_name(namespace), key)).rowcount)
         try:
             coll.delete(ids=[key])
             return True
@@ -254,7 +274,7 @@ class ChromaStore:
                         "content": item.get("content", ""),
                         "category": item.get("category", ""),
                     },
-                    metadata={"score": max(0.0, min(1.0, float(score)))},
+                    metadata={"key": item["key"], "score": max(0.0, min(1.0, float(score)))},
                 )
             return
         try:

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import PersonalSettings from './PersonalSettings';
 import { getVersion } from '@tauri-apps/api/app';
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getSettings, updateSetting, getLogs, getOllamaModels, getGeminiModels, getRieUsage, getConnectivityIdentity, getConnections, checkConnectionStatus, removeConnection, getPeerAccessCatalog, updateConnectionAccess, clearAllHistory, exportBackup, importBackup, sendConnectionRequest, getConnectionRequests, acceptConnectionRequest, declineConnectionRequest, cancelConnectionRequest } from '../../services/chatApi';
@@ -806,7 +807,7 @@ function SettingsPage({ onClose, initialTab, initialSubTab, onClearAllHistory })
     let parsedValue = value;
     if (key === 'SHARE_LOCATION' || key === 'EXCLUDE_FROM_CAPTURE' || key === 'LANGSMITH_TRACING' || key === 'CAPTURE_SCREEN_AS_TEXT' || key === 'WAKE_WORD_ENABLED') {
       parsedValue = (value === 'true' || value === true);
-    } else if (key === 'SUMMARIZATION_TRIGGER_TOKENS' || key === 'SUMMARIZATION_KEEP_MESSAGES') {
+    } else if (key === 'SUMMARIZATION_KEEP_MESSAGES') {
       const n = parseInt(value, 10);
       parsedValue = Number.isNaN(n) ? value : n;
     } else if (key === 'MCP_SERVERS' || key === 'EXTERNAL_APIS' || key === 'ENABLED_TOOLS') {
@@ -2362,22 +2363,6 @@ Separate keywords by commas. Commands containing these words will be blocked."
 
                     <div className="mt-4 pt-4 border-t border-white/5 flex items-center justify-between gap-4">
                       <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-bold text-neutral-200">Summarization Trigger (tokens)</h4>
-                        <InfoTooltip text="Token threshold at which conversation history is summarized. Minimum 1000. Applies to the main and peer agents (coding mode uses Deep Agent defaults)." />
-                      </div>
-                      <input
-                        type="number"
-                        min={1000}
-                        step={1000}
-                        value={settings.summarization_trigger_tokens ?? 16000}
-                        onChange={(e) => handleLocalSettingChange('SUMMARIZATION_TRIGGER_TOKENS', e.target.value)}
-                        disabled={isSavingAll}
-                        className="w-32 rounded-lg border border-neutral-700 bg-neutral-900 text-neutral-200 text-sm px-3 py-2 text-right focus:outline-none focus:ring-2 focus:ring-emerald-500/40 disabled:opacity-70 disabled:cursor-not-allowed"
-                      />
-                    </div>
-
-                    <div className="mt-4 pt-4 border-t border-white/5 flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-2">
                         <h4 className="text-sm font-bold text-neutral-200">Summarization Keep (messages)</h4>
                         <InfoTooltip text="Number of most recent messages retained verbatim when summarization runs. Minimum 1." />
                       </div>
@@ -2896,6 +2881,7 @@ Separate keywords by commas. Commands containing these words will be blocked."
 
                   {memorySubTab === 'general' && (
                     <>
+                  <PersonalSettings />
                   
 
                   <div className="premium-card rounded-xl p-5 space-y-4">

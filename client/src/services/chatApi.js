@@ -998,6 +998,14 @@ export async function getThreadInfo(threadId) {
   }
 }
 
+// The agent creates child threads as subchat_<tool_call_id>. A regular chat
+// can have a local UUID before there's any history for the server to look up.
+export async function getSubchatInfo(threadId) {
+  if (!String(threadId ?? "").startsWith("subchat_")) return null;
+  const info = await getThreadInfo(threadId);
+  return info?.parent_thread_id ? info : null;
+}
+
 export async function getThreadContext(threadId) {
   if (!threadId) return null;
   try {
@@ -1617,12 +1625,29 @@ export async function deleteSpeakerProfile() {
   return response.json();
 }
 
-export async function verifySpeakerAudio({ audio, sample_rate = 16000 }) {
+export async function verifySpeakerAudio({ audio, sample_rate = 16000, only_my_voice = false }) {
+  if (only_my_voice && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(API_BASE_URL).hostname)) {
+    throw new Error("Only My Voice requires the local Rie backend.");
+  }
   const response = await fetch(`${API_BASE_URL}/api/speaker/verify`, {
     method: "POST",
     headers: getHeaders(),
-    body: JSON.stringify({ audio, sample_rate }),
+    body: JSON.stringify({ audio, sample_rate, ...(only_my_voice && { only_my_voice: true }) }),
+    redirect: only_my_voice ? "error" : "follow",
   });
   if (!response.ok) await throwHttpError(response, "Failed to test speaker verification");
+  const result = await response.json();
+  if (only_my_voice && result.only_my_voice !== true) {
+    throw new Error("Restart the updated local backend to test Only My Voice.");
+  }
+  return result;
+}
+
+export async function personalRequest(path = "", method = "GET", body) {
+  const response = await fetch(API_BASE_URL + "/personal" + path, {
+    method, headers: { ...getHeaders(), "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) await throwHttpError(response, "Could not update personal assistant");
   return response.json();
 }

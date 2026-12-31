@@ -15,7 +15,7 @@ from app.config import settings
 from app.database import save_message, get_thread_title, get_thread_messages, update_thread_title
 from app.job_manager import job_manager
 from app.live_tool_dispatcher import live_tool_dispatcher
-from app.live_voice_protocol import VoiceTranscripts, tool_result_status
+from app.live_voice_protocol import OwnerAudioBuffer, VoiceTranscripts, tool_result_status
 
 logger = logging.getLogger("live_voice")
 
@@ -464,6 +464,7 @@ async def gemini_live_voice_websocket(
     voice: Optional[str] = "Aoede",
     token: Optional[str] = None,
     greet: Optional[bool] = True,
+    only_my_voice: bool = False,
     client_latitude: Optional[float] = None,
     client_longitude: Optional[float] = None,
     client_location_accuracy_m: Optional[float] = None,
@@ -493,6 +494,21 @@ async def gemini_live_voice_websocket(
         })
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
+
+    owner_audio = None
+    if only_my_voice:
+        try:
+            from app.owner_voice import OwnerStream
+            await websocket.send_json({"type": "owner_status", "state": "preparing"})
+            owner_audio = OwnerAudioBuffer(await asyncio.to_thread(OwnerStream.open))
+        except Exception as exc:
+            logger.exception("Only My Voice initialization failed")
+            message = ("Enroll your voice in Settings before starting Only My Voice."
+                       if isinstance(exc, FileNotFoundError) else
+                       "Only My Voice could not load its local models. Check your profile and first-run download.")
+            await websocket.send_json({"type": "error", "message": message})
+            await websocket.close(code=1011)
+            return
 
     # Normalize voice
     valid_voice_names = {v["id"] for v in AVAILABLE_LIVE_VOICES}
@@ -587,8 +603,8 @@ async def gemini_live_voice_websocket(
                         raise RuntimeError(response["error"].get("message", "Voice setup failed"))
                     if "setupComplete" in response:
                         break
-            await websocket.send_json({"type": "ready"})
-            logger.info("[LiveVoice] Gemini setup acknowledged; ready for input.")
+            await websocket.send_json({"type": "ready", "only_my_voice": owner_audio is not None})
+            logger.info("[LiveVoice] Gemini ready for input. Local separation enabled=%s", only_my_voice)
 
             # Trigger an immediate natural spoken greeting from Rie
             if greet:
@@ -776,6 +792,43 @@ async def gemini_live_voice_websocket(
                 finally:
                     tool_tasks.pop(call_id, None)
 
+            async def send_audio(packet):
+                payload = ({"audioStreamEnd": True} if packet is None else
+                           {"audio": {"mimeType": "audio/pcm;rate=16000", "data": packet}})
+                await gemini_ws.send(json.dumps({"realtimeInput": payload}))
+
+            owner_status = None
+
+            async def report_owner(state):
+                nonlocal owner_status
+                if state != owner_status:
+                    owner_status = state
+                    await websocket.send_json({"type": "owner_status", "state": state})
+
+            async def forward_owner_audio():
+                sent = 0
+                try:
+                    async for packet in owner_audio.packets(report_owner):
+                        await send_audio(packet)
+                        if packet is not None:
+                            sent += 1
+                            if sent == 1:
+                                logger.info("[LiveVoice] First verified audio block sent to Gemini.")
+                            await report_owner("verified")
+                        elif owner_audio.stream.last_decision is None:
+                            await report_owner("filtering")
+                except WebSocketDisconnect:
+                    logger.info("[LiveVoice] Client left during voice verification.")
+                except Exception:
+                    logger.exception("[LiveVoice] Only My Voice worker stopped")
+                    await websocket.send_json({
+                        "type": "error",
+                        "message": "Only My Voice stopped. Reconnect to resume verified audio.",
+                    })
+                finally:
+                    logger.info("[LiveVoice] Only My Voice ended. Sent %d verified blocks, %d buffer overruns.",
+                                sent, owner_audio.overruns)
+
             # 4. Client to Gemini forwarder task
             async def client_to_gemini():
                 try:
@@ -787,13 +840,16 @@ async def gemini_live_voice_websocket(
                         if msg_type == "audio":
                             # PCM 16kHz audio chunk (base64)
                             data = msg.get("data")
-                            if data:
-                                realtime_input = {
-                                    "realtimeInput": {
-                                        "audio": {"mimeType": "audio/pcm;rate=16000", "data": data}
-                                    }
-                                }
-                                await gemini_ws.send(json.dumps(realtime_input))
+                            if not data:
+                                continue
+                            if owner_audio is not None:
+                                overruns = owner_audio.overruns
+                                owner_audio.push(data)
+                                if owner_audio.overruns != overruns:
+                                    logger.warning("[LiveVoice] Filter behind, skipping queued audio.")
+                                    await report_owner("backlog")
+                            else:
+                                await send_audio(data)
 
                         elif msg_type == "text":
                             # User sent a text message in live voice mode
@@ -820,8 +876,10 @@ async def gemini_live_voice_websocket(
                                 await gemini_ws.send(json.dumps(client_content))
 
                         elif msg_type == "audio_end":
-                            logger.info("[LiveVoice] Speech turn concluded (audio_end). Signaling audioStreamEnd to Gemini Live.")
-                            await gemini_ws.send(json.dumps({"realtimeInput": {"audioStreamEnd": True}}))
+                            if owner_audio is not None:
+                                owner_audio.end()
+                            else:
+                                await send_audio(None)
 
                         elif msg_type == "cancel_job":
                             job_id = str(msg.get("job_id") or "").strip()
@@ -884,12 +942,14 @@ async def gemini_live_voice_websocket(
                         elif msg_type == "ping":
                             await websocket.send_json({"type": "pong"})
 
-                except WebSocketDisconnect:
-                    logger.info("[LiveVoice] Client disconnected.")
+                except WebSocketDisconnect as exc:
+                    logger.info("[LiveVoice] Client disconnected (code=%s).", exc.code)
                 except asyncio.CancelledError:
                     pass
                 except Exception as e:
                     logger.error(f"[LiveVoice] Error in client_to_gemini: {e}", exc_info=True)
+                    if owner_audio is not None:
+                        await websocket.send_json({"type": "error", "message": "Only My Voice stopped. No unfiltered audio was forwarded."})
 
             # 5. Gemini to Client forwarder task
             async def gemini_to_client():
@@ -997,6 +1057,8 @@ async def gemini_live_voice_websocket(
 
                 except asyncio.CancelledError:
                     pass
+                except WebSocketDisconnect as exc:
+                    logger.info("[LiveVoice] Client left during playback (code=%s).", exc.code)
                 except websockets.exceptions.ConnectionClosed as cc:
                     logger.info(f"[LiveVoice] Gemini upstream closed: {cc}")
                     await websocket.send_json({"type": "closed", "reason": str(cc)})
@@ -1004,14 +1066,15 @@ async def gemini_live_voice_websocket(
                     logger.error(f"[LiveVoice] Error in gemini_to_client: {e}", exc_info=True)
                     await websocket.send_json({"type": "error", "message": str(e)})
 
-            # Run both loops concurrently
-            c2g_task = asyncio.create_task(client_to_gemini())
-            g2c_task = asyncio.create_task(gemini_to_client())
+            # A failed filter must close the session, never switch to raw audio.
+            bridge_tasks = [asyncio.create_task(client_to_gemini()), asyncio.create_task(gemini_to_client())]
+            if owner_audio is not None:
+                bridge_tasks.append(asyncio.create_task(forward_owner_audio()))
 
             try:
-                await asyncio.wait([c2g_task, g2c_task], return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait(bridge_tasks, return_when=asyncio.FIRST_COMPLETED)
             finally:
-                tasks = [c2g_task, g2c_task, *tool_tasks.values()]
+                tasks = [*bridge_tasks, *tool_tasks.values()]
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)

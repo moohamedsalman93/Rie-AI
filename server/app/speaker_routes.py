@@ -3,6 +3,7 @@ Speaker Verification Endpoints for Rie-AI.
 Provides fast offline speaker verification API for live microphone gating.
 """
 
+import asyncio
 import io
 import wave
 import base64
@@ -26,6 +27,7 @@ class VerifyAudioPayload(BaseModel):
     audio: str = Field(..., description="Base64-encoded 16-bit linear PCM little-endian or WAV audio")
     sample_rate: int = Field(default=16000, description="Sampling rate in Hz (default 16000)")
     sample_width: int = Field(default=2, description="Bytes per sample (2 for 16-bit PCM)")
+    only_my_voice: bool = False
 
 
 class EnrollAudioPayload(BaseModel):
@@ -41,6 +43,49 @@ class ThresholdsPayload(BaseModel):
     unknown_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
 
 
+def _test_owner_audio(encoded: str, sample_rate: int, sample_width: int) -> Dict[str, Any]:
+    """Run the live separator locally and return counts, never audio or a transcript."""
+    from app.owner_voice import LOOKAHEAD, STEP, OwnerStream
+
+    if not isinstance(encoded, str) or len(encoded) > 300_000:
+        raise ValueError("Record a short voice sample of up to six seconds.")
+    pcm = base64.b64decode(encoded, validate=True)
+    channels = 1
+    if pcm.startswith(b"RIFF"):
+        try:
+            with wave.open(io.BytesIO(pcm), "rb") as source:
+                channels = source.getnchannels()
+                sample_rate = source.getframerate()
+                sample_width = source.getsampwidth()
+                pcm = source.readframes(source.getnframes())
+        except (EOFError, wave.Error) as exc:
+            raise ValueError("Invalid WAV recording.") from exc
+    if (channels, sample_rate, sample_width) != (1, 16000, 2) or len(pcm) % 2:
+        raise ValueError("Only My Voice requires mono 16 kHz PCM16 audio.")
+    samples = len(pcm) // 2
+    if not 8000 <= samples <= 96000:
+        raise ValueError("Speak for two to three seconds and try again.")
+
+    # Simulate the silence the live microphone captures after the last word.
+    total = (samples + STEP - 1) // STEP
+    pcm = pcm.ljust((total * STEP + LOOKAHEAD) * 2, b"\0")
+    owner = OwnerStream.open()
+    accepted = 0
+    quiet = True
+    for start in range(0, len(pcm), 1024):
+        chunk = base64.b64encode(pcm[start:start + 1024]).decode("ascii")
+        accepted += sum(packet is not None for packet in owner.feed(chunk))
+        if owner.last_decision in ("unmatched", "ambiguous", "verified"):
+            quiet = False
+    return {
+        "only_my_voice": True,
+        "is_user": accepted > 0,
+        "accepted_blocks": accepted,
+        "total_blocks": total,
+        "quiet": quiet,
+    }
+
+
 @router.post("/verify")
 async def verify_speaker(
     request: Request,
@@ -51,7 +96,7 @@ async def verify_speaker(
     Accepts either:
       1. JSON with base64 'audio' string: {"audio": "...", "sample_rate": 16000}
       2. Raw binary PCM stream via Content-Type: application/octet-stream
-    Returns 3-state decision: USER (allow), UNKNOWN (wait/discard), OTHER (discard).
+    With only_my_voice=true, returns local live filter statistics instead of the raw match.
     """
     content_type = request.headers.get("content-type", "")
 
@@ -62,7 +107,8 @@ async def verify_speaker(
             if not pcm_bytes:
                 raise HTTPException(status_code=400, detail="Empty binary PCM body")
             sample_rate = int(request.headers.get("x-sample-rate", "16000"))
-            return speaker_verification_service.verify_pcm_bytes(pcm_bytes, sample_rate=sample_rate)
+            return await asyncio.to_thread(speaker_verification_service.verify_pcm_bytes,
+                                           pcm_bytes, sample_rate=sample_rate)
 
         # JSON body (base64 PCM or WAV)
         body = await request.json()
@@ -71,12 +117,17 @@ async def verify_speaker(
             raise HTTPException(status_code=400, detail="Missing 'audio' field in JSON payload")
         sample_rate = int(body.get("sample_rate", 16000))
         sample_width = int(body.get("sample_width", 2))
-        return speaker_verification_service.verify_base64_pcm(
+        if body.get("only_my_voice") is True:
+            return await asyncio.to_thread(_test_owner_audio, audio_data, sample_rate, sample_width)
+        return await asyncio.to_thread(
+            speaker_verification_service.verify_base64_pcm,
             audio_data,
             sample_rate=sample_rate,
             sample_width=sample_width,
         )
 
+    except HTTPException:
+        raise
     except FileNotFoundError as fnf:
         logger.error(f"[SpeakerAPI] Profile error: {fnf}")
         raise HTTPException(status_code=404, detail=str(fnf))

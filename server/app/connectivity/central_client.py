@@ -158,7 +158,7 @@ class CentralGatewayClient:
             try:
                 await self.register_device()
                 ws_url = f"{settings.RIE_WS_URL}/connections/gateway/ws?token={token}"
-                logger.info("Connecting to Central Gateway WebSocket: %s", ws_url)
+                logger.info("Connecting to Central Gateway WebSocket")
                 async with websockets.connect(
                     ws_url,
                     ping_interval=45.0,

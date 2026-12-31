@@ -133,6 +133,13 @@ async def _background_initialization():
         # 2. Scheduler start & pending restore
         scheduler_manager.start()
         scheduler_manager.reschedule_pending_from_db()
+        from app.personal import daily_check
+        scheduler_manager.scheduler.add_job(daily_check, "interval", seconds=60,
+                                            id="daily-assistant", replace_existing=True)
+        try:
+            await daily_check()
+        except Exception:
+            logger.exception("Could not start daily routine, will retry on next tick")
         logger.info("Scheduler started.")
 
         # 3. Central Cloud Gateway Client autostart

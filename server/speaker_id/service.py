@@ -115,6 +115,7 @@ class SpeakerVerificationService:
         self,
         samples: np.ndarray,
         sample_rate: int = 16000,
+        *, separated: bool = False,
     ) -> Dict[str, Any]:
         """
         Verifies a 1D float32 audio numpy array against the enrolled speaker profile.
@@ -152,6 +153,8 @@ class SpeakerVerificationService:
         target_vec = model.extract_embedding_from_samples(eval_samples, sample_rate)
 
         # Compute cosine similarity
+        if separated and profile_meta.get("separated_embedding"):
+            enrolled_vec = np.asarray(profile_meta["separated_embedding"], dtype=np.float32)
         score = cosine_similarity(enrolled_vec, target_vec)
         verdict_speaker, status = self.classify_score(score)
         inference_ms = (time.perf_counter() - start_t) * 1000

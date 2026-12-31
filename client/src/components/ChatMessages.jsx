@@ -272,6 +272,7 @@ function ChatMessagesImpl({
         return (
           <div
             key={`${m.id || "message"}-${messageIndex}`}
+            style={messageIndex < messages.length - 8 ? { contentVisibility: "auto", containIntrinsicSize: "auto 120px" } : undefined}
             className={`flex flex-col ${m.from === "user" ? "items-end" : "items-start"} w-full group`}
           >
             <div className={`flex items-end gap-2 min-w-0 max-w-[95%] ${m.from === 'user' ? 'justify-end' : ''}`}>

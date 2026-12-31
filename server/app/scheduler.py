@@ -135,6 +135,18 @@ def _notification_title(intent: str, title: Optional[str], task_text: str) -> st
     return task_text[:80] + ("…" if len(task_text) > 80 else "")
 
 
+def hand_off_approval(response, task_id, thread_id, intent):
+    """Keep the graph checkpoint available for a human decision in chat."""
+    if not isinstance(response, dict) or not response.get("__interrupt__"):
+        return False
+    message = "Open this chat to review the requested action. The task is paused for approval."
+    save_message(thread_id, "assistant", message)
+    update_scheduled_task_status(task_id, "awaiting_approval")
+    insert_schedule_notification(str(uuid.uuid4()), thread_id, task_id, intent,
+                                 "Approval needed", message)
+    return True
+
+
 class SchedulerManager:
     def __init__(self):
         self.scheduler = AsyncIOScheduler(
@@ -285,6 +297,8 @@ class SchedulerManager:
                 speed_mode=speed_mode,
             )
 
+            if hand_off_approval(response, task_id, thread_id, intent):
+                return
             final_content = ""
             if isinstance(response, dict) and "messages" in response and response["messages"]:
                 last_msg = response["messages"][-1]
@@ -357,6 +371,8 @@ class SchedulerManager:
                 speed_mode=speed_mode,
             )
 
+            if hand_off_approval(response, task_id, thread_id, intent):
+                return
             final_content = ""
             if isinstance(response, dict) and "messages" in response and response["messages"]:
                 last_msg = response["messages"][-1]
@@ -553,6 +569,8 @@ class SchedulerManager:
     def cancel_all_tasks(self) -> None:
         """Cancel all pending in-memory scheduler jobs."""
         for job in list(self.scheduler.get_jobs()):
+            if job.id == "daily-assistant":
+                continue
             try:
                 self.scheduler.remove_job(job.id)
             except Exception as e:

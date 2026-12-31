@@ -146,6 +146,7 @@ function MainApp() {
   const [currentTool, setCurrentTool] = useState(null);
   const [retryStatus, setRetryStatus] = useState(null);
   const [isLiveVoiceActive, setIsLiveVoiceActive] = useState(false);
+  const [ownerState, setOwnerState] = useState(null);
   const [liveVoiceStatus, setLiveVoiceStatus] = useState("listening"); // "listening" | "speaking" | "tool"
   const [liveVoiceActivity, setLiveVoiceActivity] = useState([]);
   const liveVoiceActiveTool = liveVoiceActivity.find((item) => item.type === "tool" && item.status === "running")
@@ -597,7 +598,11 @@ function MainApp() {
     setIsHistoryOpen(false);
     setLiveVoiceStatus("connecting");
 
+    setOwnerState(null);
     const session = new LiveVoiceSession({
+      onGateDecision: ({ ownerState: state }) => {
+        if (liveSessionRef.current === session && state) setOwnerState(state);
+      },
       voice,
       threadId: currentThreadId,
       onStatusChange: (status) => {
@@ -712,6 +717,7 @@ function MainApp() {
 
   const voiceControls = isLiveVoiceActive || liveVoiceError ? {
     status: liveVoiceStatus,
+    ownerState,
     activeTool: liveVoiceActiveTool,
     isMuted: liveVoiceMuted,
     volumes: liveVoiceVolumes,
@@ -3205,10 +3211,7 @@ function MainApp() {
 
         // Register Global Toggle Mic / Mute
         await register("Alt+Shift+M", (event) => {
-          if (event.state === "Pressed") {
-            if (isLiveVoiceActiveRef.current) handleStopLiveVoice();
-            else handleStartLiveVoice();
-          }
+          if (event.state === "Pressed") handleToggleMuteLiveVoice();
         });
 
         // Register Global Toggle Kiosk
@@ -3251,7 +3254,7 @@ function MainApp() {
         try { await unregister(s); } catch (e) { /* ignore */ }
       });
     };
-  }, [handleStartLiveVoice, handleStopLiveVoice, handleCancelRequest, handleNewChat, handleCaptureScreen, handleOpen, handleMinimize]); // Removed state deps
+  }, [handleStartLiveVoice, handleStopLiveVoice, handleToggleMuteLiveVoice, handleCancelRequest, handleNewChat, handleCaptureScreen, handleOpen, handleMinimize]);
 
 
   // Set small loading window size & center on desktop screen during init
@@ -3548,13 +3551,7 @@ function MainApp() {
       });
       unlistens.push(u5);
 
-      const u6 = await listen("rie-shortcut-toggle-mute", () => {
-        if (isLiveVoiceActiveRef.current) {
-          handleStopLiveVoice();
-        } else {
-          handleStartLiveVoice();
-        }
-      });
+      const u6 = await listen("rie-shortcut-toggle-mute", handleToggleMuteLiveVoice);
       unlistens.push(u6);
 
       const u7 = await listen("rie-shortcut-toggle-kiosk", async () => {
@@ -3595,7 +3592,7 @@ function MainApp() {
       isCancelled = true;
       unlistens.forEach((fn) => fn && fn());
     };
-  }, [handleStartLiveVoice, handleStopLiveVoice, handleCancelRequest, handleNewChat, handleCaptureScreen, handleOpen, handleMinimize, handlePrivacyShortcutPress, handlePrivacyShortcutRelease]);
+  }, [handleStartLiveVoice, handleStopLiveVoice, handleToggleMuteLiveVoice, handleCancelRequest, handleNewChat, handleCaptureScreen, handleOpen, handleMinimize, handlePrivacyShortcutPress, handlePrivacyShortcutRelease]);
 
   // In-app keydown & keyup shortcuts when focused (Ctrl+Shift+N, Escape, Ctrl+,, Ctrl+Shift+S, Alt+Shift+Q)
   useEffect(() => {

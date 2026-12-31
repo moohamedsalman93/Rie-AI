@@ -11,7 +11,9 @@ import uuid
 from typing import Dict, Any, List, Optional, Callable, Awaitable
 
 from app.browser.service import browser_service
-from app.windows_tools import app_tool, shortcut_tool, state_tool
+import sys
+if sys.platform == "win32":
+    from app.windows_tools import app_tool, shortcut_tool, state_tool
 from app.tools import internet_search
 
 logger = logging.getLogger("live_tool_dispatcher")
@@ -530,7 +532,8 @@ class RieLiveToolDispatcher:
                     return f"Error: {res.message or 'Could not close browser'}"
                 return res.message or "Browser closed."
 
-            # 2. Windows Desktop & App Tools
+            elif sys.platform != "win32" and tool_name in {"app_tool", "press_keys", "get_desktop_state"}:
+                return "This desktop tool requires Windows."
             elif tool_name == "app_tool":
                 mode = args.get("mode", "launch")
                 name = args.get("name", "")

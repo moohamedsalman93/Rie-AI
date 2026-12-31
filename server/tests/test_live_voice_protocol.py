@@ -5,12 +5,13 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import threading
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import WebSocketDisconnect
-from app.live_voice_protocol import VoiceTranscripts, tool_result_status
+from app.live_voice_protocol import OwnerAudioBuffer, VoiceTranscripts, tool_result_status
 
 
 class FakeSocket:
@@ -129,6 +130,121 @@ class TestVoiceProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(detection.get("endOfSpeechSensitivity"), "END_SENSITIVITY_HIGH")
         self.assertEqual(detection["prefixPaddingMs"], 100)
         self.assertEqual(detection["silenceDurationMs"], 450)
+
+    async def start_owner_session(self, filtered):
+        await self.ready()
+        self.client.incoming.put_nowait(None)
+        await self.task
+        self.client = FakeSocket()
+        with patch("app.owner_voice.OwnerStream.open", return_value=filtered):
+            self.task = asyncio.create_task(self.bridge.gemini_live_voice_websocket(
+                self.client, only_my_voice=True))
+            await self.upstream.event("setup")
+            self.upstream.incoming.put_nowait({"setupComplete": {}})
+            self.assertTrue((await self.client.event("ready"))["only_my_voice"])
+
+    async def test_owner_mode_drops_room_audio_before_upstream(self):
+        filtered = Mock()
+        filtered.feed.side_effect = [[], ["clean"], [None]]
+        await self.start_owner_session(filtered)
+        for data in ("stranger", "overlap", "quiet"):
+            self.client.incoming.put_nowait({"type": "audio", "data": data})
+        first = await self.upstream.event("realtimeInput")
+        self.assertEqual(first["realtimeInput"]["audio"]["data"], "clean")
+        second = await self.upstream.event("realtimeInput")
+        self.assertTrue(second["realtimeInput"]["audioStreamEnd"])
+        self.client.incoming.put_nowait({"type": "audio_end"})
+        await self.upstream.event("realtimeInput")
+        filtered.reset.assert_called_once()
+
+    async def test_slow_inference_does_not_block_ping_or_leak_a_muted_turn(self):
+        started, release = threading.Event(), threading.Event()
+
+        def verify(data):
+            if data == "before-mute":
+                started.set()
+                if not release.wait(6):
+                    raise TimeoutError("Socket stalled waiting for speaker verification")
+            return ["verified-" + data]
+
+        filtered = Mock()
+        filtered.feed.side_effect = verify
+        await self.start_owner_session(filtered)
+        try:
+            self.client.incoming.put_nowait({"type": "audio", "data": "before-mute"})
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
+            for _ in range(64):
+                self.client.incoming.put_nowait({"type": "audio", "data": "pending"})
+            self.client.incoming.put_nowait({"type": "audio_end"})
+            self.client.incoming.put_nowait({"type": "ping"})
+            await self.client.event("pong")
+        finally:
+            release.set()
+        self.client.incoming.put_nowait({"type": "audio", "data": "new"})
+        end = await self.upstream.event("realtimeInput")
+        self.assertEqual(end["realtimeInput"], {"audioStreamEnd": True})
+        audio = await self.upstream.event("realtimeInput")
+        self.assertEqual(audio["realtimeInput"]["audio"]["data"], "verified-new")
+        self.assertEqual(filtered.feed.call_count, 2)
+
+    async def test_owner_mode_fails_closed_on_filter_failure(self):
+        filtered = Mock()
+        filtered.feed.side_effect = RuntimeError("Failed to verify")
+        await self.start_owner_session(filtered)
+        self.client.incoming.put_nowait({"type": "audio", "data": "room"})
+        self.assertIn("Only My Voice", (await self.client.event("error"))["message"])
+        await asyncio.wait_for(self.task, 3)
+        self.assertFalse(any("realtimeInput" in item for item in self.upstream.sent))
+
+    async def test_owner_overflow_keeps_inflight_match(self):
+        started, release = threading.Event(), threading.Event()
+
+        def slow_verify(frame):
+            started.set()
+            release.wait(4)
+            return ["verified-" + frame]
+
+        filtered = Mock()
+        filtered.feed.side_effect = slow_verify
+        buffer = OwnerAudioBuffer(filtered)
+        packets = buffer.packets()
+        buffer.push("first")
+        first = asyncio.create_task(anext(packets))
+        try:
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
+            for _ in range(3):
+                buffer.push("a" * 60000)
+            buffer.push("b" * 40000)
+            self.assertEqual(buffer.overruns, 1)
+        finally:
+            release.set()
+        self.assertEqual(await first, "verified-first")
+        self.assertIsNone(await anext(packets))
+        filtered.reset.assert_called_once()
+        await packets.aclose()
+
+    async def test_blocked_audio_reports_status_without_sending_audio(self):
+        filtered = Mock(last_decision="unmatched")
+        filtered.feed.return_value = []
+        await self.start_owner_session(filtered)
+        self.client.incoming.put_nowait({"type": "audio", "data": "room"})
+        state = await self.client.event("owner_status")
+        self.assertEqual(state["state"], "unmatched")
+        self.assertFalse(any("realtimeInput" in item for item in self.upstream.sent))
+
+    async def test_owner_backlog_discards_old_audio_and_resets_filter(self):
+        filtered = Mock()
+        filtered.feed.return_value = ["verified"]
+        buffer = OwnerAudioBuffer(filtered)
+        for _ in range(3):
+            buffer.push("a" * 60000)
+        buffer.push("b" * 40000)
+        packets = buffer.packets()
+        self.assertIsNone(await anext(packets))
+        self.assertEqual(await anext(packets), "verified")
+        filtered.reset.assert_called_once()
+        filtered.feed.assert_called_once_with("b" * 40000)
+        await packets.aclose()
 
     async def test_quiet_audio_and_silence_reach_upstream_unchanged(self):
         await self.ready()

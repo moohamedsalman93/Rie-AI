@@ -496,17 +496,6 @@ class Settings:
         return self.HITL_MODE != "disable"
 
     @property
-    def SUMMARIZATION_TRIGGER_TOKENS(self) -> int:
-        """Token threshold at which SummarizationMiddleware triggers."""
-        try:
-            val = self._get("SUMMARIZATION_TRIGGER_TOKENS")
-            if val is not None and str(val).strip() != "":
-                return max(1000, int(float(val)))
-        except Exception:
-            pass
-        return 16000
-
-    @property
     def SUMMARIZATION_KEEP_MESSAGES(self) -> int:
         """Number of most recent messages retained verbatim during summarization."""
         try:

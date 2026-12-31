@@ -20,11 +20,11 @@ langchain-google-vertexai = "^2.0.0"
 pyautogui = "^0.9.54"
 pygetwindow = "^0.0.9"
 pillow = "^12.0.0"
-pywinauto = "^0.6.9"
-pywin32 = "^311"
+pywinauto = {version = "^0.6.9", platform = "win32"}
+pywin32 = {version = "^311", platform = "win32"}
 langchain-mcp-adapters = "^0.2.1"
 mcp = "^1.25.0"
-uiautomation = "^2.0.29"
+uiautomation = {version = "^2.0.29", platform = "win32"}
 humancursor = "^1.1.5"
 fuzzywuzzy = "^0.18.0"
 markdownify = "^1.2.2"

@@ -245,7 +245,22 @@ export class SpeakerGate {
           ? Math.max(0.012, this.noiseFloor * 2.2)
           : Math.max(0.009, this.noiseFloor * 1.6));
 
-    const isSpeech = rms > speechCutoff;
+    // Reject isolated impulses at onset without clipping quiet sounds mid-turn.
+    let isSpeech = rms > speechCutoff;
+    if (isSpeech && this.state === GATE_STATES.IDLE && rawBytes.length >= 128) {
+      const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+      let peak = 0;
+      let power = 0;
+      for (let offset = 0; offset + 1 < view.byteLength; offset += 2) {
+        const square = view.getInt16(offset, true) ** 2;
+        peak = Math.max(peak, square);
+        power += square;
+      }
+      if (peak > 0 && power < peak * (view.byteLength / 2) * 0.005) {
+        isSpeech = false;
+        rms = 0;
+      }
+    }
 
     switch (this.state) {
       case GATE_STATES.IDLE: {

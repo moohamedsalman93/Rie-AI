@@ -10,6 +10,21 @@ import {
   POSITION_STABLE_THRESHOLD,
 } from "../constants/appConfig";
 
+async function updateForegroundLock(lock, win) {
+  try {
+    // setFocus requests activation, but Windows may keep another app in front.
+    if (lock) {
+      await win.setFocus();
+      if (!(await win.isFocused())) return;
+    }
+    await invoke("set_foreground_lock", { lock });
+  } catch (error) {
+    // Focus can change between checking it and applying the optional lock.
+    if (/\b0x80070005\b/i.test(String(error))) return;
+    console.error(`Failed to ${lock ? "lock" : "unlock"} foreground:`, error);
+  }
+}
+
 export function useWindowManager({ isOpen, setIsOpen, windowMode, settings = {} }) {
   const [isSnapping, setIsSnapping] = useState(false);
   const [side, setSide] = useState("left");
@@ -230,12 +245,7 @@ export function useWindowManager({ isOpen, setIsOpen, windowMode, settings = {} 
       setIsOpen(true);
       await win.show();
       await win.setAlwaysOnTop(true);
-      await win.setFocus();
-      try {
-        await invoke("set_foreground_lock", { lock: true });
-      } catch (e) {
-        console.error("Failed to lock foreground:", e);
-      }
+      await updateForegroundLock(true, win);
     } catch (err) {
       console.error("Failed to handle open:", err);
       setIsOpen(true);
@@ -243,23 +253,14 @@ export function useWindowManager({ isOpen, setIsOpen, windowMode, settings = {} 
   }, [getWindow, getWindowPosition, getWindowSize, windowMode, setIsOpen]);
 
   const handleMinimize = useCallback(async () => {
+    await updateForegroundLock(false);
     if (windowMode === "normal") {
       try {
-        try {
-          await invoke("set_foreground_lock", { lock: false });
-        } catch (e) {
-          console.error("Failed to unlock foreground:", e);
-        }
         await getWindow().minimize();
       } catch (err) {
         console.error("Failed to minimize:", err);
       }
       return;
-    }
-    try {
-      await invoke("set_foreground_lock", { lock: false });
-    } catch (e) {
-      console.error("Failed to unlock foreground:", e);
     }
     if (bubbleOriginPosRef.current && !wasWindowDraggedRef.current) {
       pendingBubblePositionRef.current = bubbleOriginPosRef.current;

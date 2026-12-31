@@ -75,17 +75,20 @@ def _save_memory(fact: str, category: str = "general") -> str:
         for item in existing:
             key = item.metadata.get("key")
             content = (item.value.get("content") or "").strip().lower()
-            score = item.metadata.get("score", 0.0)
-            item_cat = item.value.get("category", "")
             
-            # Exact match or high semantic similarity in the same category
-            if content == fact.strip().lower() or (score >= 0.70 and item_cat == category):
+            # Similar memories can describe different preferences.
+            if content == fact.strip().lower():
                 target_key = key
                 break
 
+        from app.personal import profile_slot
+        slot = profile_slot(fact)
+        if slot:
+            target_key = "profile-" + slot
         key = target_key or str(uuid.uuid4())
+        updating = bool(target_key and store.get(namespace, key))
         store.put(namespace, key, {"content": fact.strip(), "category": category.strip()})
-        action = "Updated existing memory" if target_key else "Saved to memory"
+        action = "Updated existing memory" if updating else "Saved to memory"
         return f"{action} [key: {key}]: '{fact.strip()}' [category: {category.strip()}]."
     except Exception as e:
         logger.exception("Failed to save memory: %s", e)

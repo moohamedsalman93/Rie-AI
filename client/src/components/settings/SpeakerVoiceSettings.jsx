@@ -38,6 +38,7 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
 
   // Testing
   const [isTestingRecording, setIsTestingRecording] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [testError, setTestError] = useState("");
 
@@ -48,16 +49,16 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
   });
 
   const handleGateModeChange = (mode) => {
+    cleanup();
     setGateMode(mode);
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("rie_gate_mode", mode);
     }
-    if (typeof onSettingChange === "function") {
-      onSettingChange("gateMode", mode);
-    }
+    // The live session reads this local policy before opening its socket.
   };
 
   const recorderRef = useRef(null);
+  const attempt = useRef(0);
   const timerRef = useRef(null);
   const audioPlayerRef = useRef(null);
 
@@ -85,6 +86,7 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
   };
 
   const cleanup = () => {
+    attempt.current++;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -95,39 +97,63 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
     }
     setIsRecording(false);
     setIsTestingRecording(false);
+    setIsVerifying(false);
+    setTestResult(null);
+    setTestError("");
   };
 
-  // Recording methods
-  const startRecording = async () => {
+  // The timer runs with the state from before recording started. Use the
+  // recorder identity to guard against stale callbacks and double stops.
+  const startRecording = async (testing) => {
     cleanup();
     setErrorMsg("");
-
+    const recorder = new VoiceSampleRecorder();
+    recorderRef.current = recorder;
     try {
-      const recorder = new VoiceSampleRecorder();
-      recorderRef.current = recorder;
       await recorder.start();
-      setIsRecording(true);
+      if (recorderRef.current !== recorder) {
+        recorder.cancel();
+        return;
+      }
+      if (testing) setIsTestingRecording(true);
+      else setIsRecording(true);
       setDuration(0);
 
       const start = Date.now();
       timerRef.current = setInterval(() => {
+        if (recorderRef.current !== recorder) return;
         const elapsed = Math.floor((Date.now() - start) / 1000);
         setDuration(elapsed);
-        if (elapsed >= 5) stopRecording();
+        if (testing && elapsed >= 3) stopTestRecording();
+        else if (!testing && elapsed >= 5) stopRecording();
       }, 100);
     } catch (err) {
-      setErrorMsg(err.message || "Failed to access microphone.");
-      setIsRecording(false);
+      recorder.cancel();
+      if (recorderRef.current !== recorder) return;
+      recorderRef.current = null;
+      const report = testing ? setTestError : setErrorMsg;
+      report(err.message || "Failed to access microphone.");
     }
   };
 
+  const finishRecording = () => {
+    clearInterval(timerRef.current);
+    timerRef.current = null;
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    return recorder.stop();
+  };
+
   const stopRecording = async () => {
-    if (!recorderRef.current || !isRecording) return;
+    if (!recorderRef.current) return;
+    const id = attempt.current;
     try {
-      if (timerRef.current) clearInterval(timerRef.current);
       setIsRecording(false);
-      const res = await recorderRef.current.stop();
-      recorderRef.current = null;
+      const res = await finishRecording();
+      if (id !== attempt.current) {
+        URL.revokeObjectURL(res.wavUrl);
+        return;
+      }
 
       if (res.durationSec < 1.0) {
         setErrorMsg("Clip too short. Please speak for at least 2 seconds.");
@@ -188,6 +214,7 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
 
   const handleDeleteProfile = async () => {
     if (!window.confirm("Remove your enrolled voice profile?")) return;
+    cleanup();
     try {
       await deleteSpeakerProfile();
       speakerVerificationService.clearEnrolledCache();
@@ -199,46 +226,25 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
     }
   };
 
-  // Test methods
-  const startTestRecording = async () => {
-    cleanup();
-    setTestError("");
-    setTestResult(null);
-
-    try {
-      const recorder = new VoiceSampleRecorder();
-      recorderRef.current = recorder;
-      await recorder.start();
-      setIsTestingRecording(true);
-      setDuration(0);
-
-      const start = Date.now();
-      timerRef.current = setInterval(() => {
-        const elapsed = Math.floor((Date.now() - start) / 1000);
-        setDuration(elapsed);
-        if (elapsed >= 3) stopTestRecording();
-      }, 100);
-    } catch (err) {
-      setTestError(err.message || "Failed to access microphone.");
-      setIsTestingRecording(false);
-    }
-  };
-
   const stopTestRecording = async () => {
-    if (!recorderRef.current || !isTestingRecording) return;
+    if (!recorderRef.current) return;
+    const id = attempt.current;
     try {
-      if (timerRef.current) clearInterval(timerRef.current);
       setIsTestingRecording(false);
-      const res = await recorderRef.current.stop();
-      recorderRef.current = null;
-
+      setIsVerifying(true);
+      const res = await finishRecording();
+      URL.revokeObjectURL(res.wavUrl);
+      if (id !== attempt.current) return;
       const result = await verifySpeakerAudio({
         audio: res.base64Wav,
         sample_rate: 16000,
+        only_my_voice: gateMode === "owner",
       });
-      setTestResult(result);
+      if (id === attempt.current) setTestResult(result);
     } catch (err) {
-      setTestError(err.message || "Verification test failed.");
+      if (id === attempt.current) setTestError(err.message || "Verification test failed.");
+    } finally {
+      if (id === attempt.current) setIsVerifying(false);
     }
   };
 
@@ -281,6 +287,7 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
                 <button
                   type="button"
                   onClick={() => {
+                    cleanup();
                     setIsTesting(!isTesting);
                     setIsRecordingOpen(false);
                   }}
@@ -291,6 +298,7 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
                 <button
                   type="button"
                   onClick={() => {
+                    cleanup();
                     setIsRecordingOpen(!isRecordingOpen);
                     setIsTesting(false);
                     setRecordedSamples([]);
@@ -312,6 +320,7 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
               <button
                 type="button"
                 onClick={() => {
+                  cleanup();
                   setIsRecordingOpen(!isRecordingOpen);
                   setIsTesting(false);
                   setRecordedSamples([]);
@@ -374,7 +383,7 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
                 recordedSamples.length < 3 && (
                   <button
                     type="button"
-                    onClick={startRecording}
+                    onClick={() => startRecording(false)}
                     className="px-2.5 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border border-neutral-700 text-xs flex items-center gap-1 transition-colors"
                   >
                     {recordedSamples.length === 0 ? (
@@ -412,8 +421,10 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
         {isTesting && (
           <div className="pt-3 border-t border-neutral-700/40 text-xs space-y-2">
             <div className="flex items-center justify-between text-neutral-300">
-              <span>Click test, speak for 2–3 seconds, then click verify.</span>
-              {testResult && (
+              <span>{gateMode === "owner"
+                ? "Speak for three seconds. Rie tests the live filter locally without sending audio to the agent."
+                : "Speak for three seconds to test your voice profile."}</span>
+              {testResult && !testResult.only_my_voice && (
                 <span className={`text-[11px] font-medium ${testResult.is_user ? "text-emerald-400" : "text-red-400"}`}>
                   {testResult.is_user
                     ? `Match (${(testResult.score * 100).toFixed(0)}%)`
@@ -422,15 +433,25 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
               )}
             </div>
 
+            {testResult?.only_my_voice && (
+              <p role="status" className={testResult.is_user ? "text-emerald-400" : "text-amber-300"}>
+                {testResult.quiet
+                  ? "The recording was too quiet. Check the microphone input and try again."
+                  : `Only My Voice accepted ${testResult.accepted_blocks} of ${testResult.total_blocks} audio blocks.`}
+                {!testResult.quiet && !testResult.is_user && " Try speaking close to the microphone in a quiet room."}
+              </p>
+            )}
+
             <div className="flex items-center gap-2">
               {!isTestingRecording ? (
                 <button
                   type="button"
-                  onClick={startTestRecording}
+                  disabled={isVerifying}
+                  onClick={() => startRecording(true)}
                   className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 text-xs flex items-center gap-1.5"
                 >
                   <Mic size={13} className="text-emerald-400" />
-                  Speak to Test
+                  {isVerifying ? "Checking voice…" : "Speak to Test"}
                 </button>
               ) : (
                 <button
@@ -489,7 +510,9 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
               <h4 className="text-sm font-medium text-neutral-200">Audio Privacy &amp; Streaming</h4>
             </div>
             <p className="text-[10px] text-neutral-500 mt-0.5">
-              Control whether speech from unrecognized voices is sent to Gemini or dropped at your microphone.
+              {gateMode === "owner"
+                ? "Separates two voices locally and checks your profile every second. Uncertain speech is dropped. Some overlap can leak through. Enroll or refresh your voice profile for best results. First use downloads a 31 MB model. Restart voice mode to apply."
+                : "Select Only My Voice for local separation of overlapping speakers. Changes apply to the next voice session."}
             </p>
           </div>
 
@@ -499,7 +522,8 @@ export function SpeakerVoiceSettings({ settings = {}, onSettingChange }) {
               onChange={(e) => handleGateModeChange(e.target.value)}
               className="bg-neutral-900 border border-neutral-700 rounded-lg px-3 py-2 text-sm text-neutral-200 focus:outline-none focus:border-emerald-500 transition-colors appearance-none cursor-pointer pr-10 min-w-[210px]"
             >
-              <option value="drop">Strict (Only send my voice)</option>
+              <option value="owner">Only My Voice</option>
+              <option value="drop">Speaker gate (turn start)</option>
               <option value="tagger">Ambient (Listen without speaking)</option>
             </select>
             <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-neutral-400">

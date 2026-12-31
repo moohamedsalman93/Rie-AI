@@ -85,3 +85,25 @@ To re-test using Windows native TTS voices (David as USER, Zira as OTHER):
 ```bash
 poetry run python -m speaker_id.generate_test_samples
 ```
+
+## Only My Voice in live sessions
+
+Enroll in the voice settings and choose **Only My Voice** under **Audio Privacy & Streaming**. Restart the voice session. Profiles created before this feature still work with the original embedding. Re-enroll to include a reference matched to the separator bandwidth.
+
+The microphone and wake-word handoff go to the local Rie backend. The client requires a loopback URL and an explicit readiness acknowledgement. The backend loads the [31 MB quantized ONNX separator](https://huggingface.co/Mazino0/conv-tasnet-onnx), verifies its SHA-256, and caches it under Rie-AI/models in LOCALAPPDATA or the home directory. No microphone input is needed for the model download.
+
+The separator estimates two sources from mono audio. Every second, Rie attenuates shared frequencies and checks the estimated voices against the enrolled profile. If the separator splits a single voice into a dominant stream and a faint residual with similar scores, Rie requires additional local verification of the original full-band signal. Only the separated stream can be transmitted. Muting discards queued and in-flight results. An unavailable model or missing profile blocks startup. Model failures stop the session.
+
+Use **Speak to Test** with Only My Voice selected to count accepted blocks locally without starting a Gemini call. In a live call, **Voice sent** means the bridge sent verified audio upstream. **No mic signal** indicates digital silence, **No voice match** indicates a failed identity check, and **Filter catching up** indicates that queued frames had to be skipped.
+
+This is a best-effort speech filter. A short phrase can be skipped, and residual voices can reach the provider, especially with multiple talkers, echoes, or similar voices. Voice matching alone cannot authorize sensitive actions. Use mute or leave voice mode for private conversations.
+
+### Local evaluation
+
+From the server directory, provide three different mono PCM16 WAV recordings at 16 kHz. Use a clean reference and a separate utterance from the same speaker, plus another speaker. Use at least three seconds per recording.
+
+```powershell
+python -m speaker_id.check_overlap reference.wav owner.wav other.wav
+```
+
+The benchmark uses a temporary profile and mixes the two utterances locally. It reports accepted blocks, processing time, and the ratio of fitted owner and interferer amplitudes in accepted blocks. This ratio is a diagnostic estimate and cannot establish confidentiality.

@@ -1,9 +1,20 @@
 import { AlertCircle, Loader2, Mic, MicOff, PhoneOff, RotateCcw, X } from "lucide-react";
 import { getToolDisplayName } from "../constants/appConfig";
 
+const voiceFilterLabels = {
+  preparing: "Loading models…",
+  verified: "Voice sent",
+  quiet: "Listening",
+  silent: "No mic signal",
+  ambiguous: "Voices unclear",
+  unmatched: "No voice match",
+  backlog: "Filter catching up",
+};
+
 export default function VoiceControls({
   status = "connecting",
   activeTool = null,
+  ownerState = null,
   isMuted = false,
   volumes = { userVolume: 0, assistantVolume: 0 },
   onToggleMute,
@@ -57,13 +68,17 @@ export default function VoiceControls({
       aria-label="Voice controls"
       className="inline-flex items-center gap-2 sm:gap-3 rounded-full border border-white/10 bg-neutral-900/95 p-1.5 sm:p-2 text-neutral-200 shadow-2xl backdrop-blur-md"
     >
+      {ownerState && <span role="status" className="ml-2 text-[11px] leading-tight">
+        <span className="block text-emerald-300">Only My Voice</span>
+        {!isMuted && <span className="block text-neutral-300">{voiceFilterLabels[ownerState] || "Listening"}</span>}
+      </span>}
       {/* Left: Mic Mute Button */}
       <button
         type="button"
         onClick={onToggleMute}
         aria-label={isMuted ? "Unmute microphone" : "Mute microphone"}
         aria-pressed={isMuted}
-        title={isMuted ? "Unmute microphone" : "Mute microphone"}
+        title={isMuted ? "Microphone off · You can still hear Rie" : "Mute microphone"}
         className={`flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-full transition-all outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
           isMuted
             ? "bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/30"

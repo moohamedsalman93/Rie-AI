@@ -98,22 +98,17 @@ class TestLiveVoice(unittest.TestCase):
     def test_update_thread_title_if_untitled(self):
         """Verify _update_thread_title_if_untitled updates untitled threads with user messages."""
         import asyncio
-        from app.database import create_thread, save_message, get_thread_title, update_thread_title
+        from unittest.mock import patch
         from app.live_voice import _update_thread_title_if_untitled
 
-        test_thread_id = f"test-voice-thread-{int(asyncio.get_event_loop().time() * 1000)}"
-        create_thread("Untitled Chat", test_thread_id)
-        save_message(test_thread_id, "user", "How can I deploy a React app to production?")
-
-        self.assertEqual(get_thread_title(test_thread_id), "Untitled Chat")
-
-        # Run the title update
-        asyncio.run(_update_thread_title_if_untitled(test_thread_id))
-
-        new_title = get_thread_title(test_thread_id)
-        self.assertIsNotNone(new_title)
-        self.assertNotEqual(new_title, "Untitled Chat")
-        self.assertTrue(len(new_title) > 0)
+        # Exercise the title path without touching real conversations or a provider.
+        with patch("app.live_voice.get_thread_title", return_value="Untitled Chat"), \
+             patch("app.live_voice.get_thread_messages", return_value=[
+                 {"role": "user", "content": "How can I deploy a React app to production?"}
+             ]), patch("app.agent.agent_manager.generate_chat_thread_title", return_value="Deploy React"), \
+             patch("app.live_voice.update_thread_title") as update:
+            asyncio.run(_update_thread_title_if_untitled("test-voice"))
+            update.assert_called_once_with("test-voice", "Deploy React")
 
 
 if __name__ == "__main__":

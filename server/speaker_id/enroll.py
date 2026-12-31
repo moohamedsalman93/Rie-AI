@@ -66,6 +66,7 @@ def enroll_speaker_from_arrays(
 
     spk_model = model or SpeakerModel()
     embeddings = []
+    separated_embeddings = []
     durations = []
     valid_paths = []
 
@@ -79,6 +80,9 @@ def enroll_speaker_from_arrays(
         duration = len(samples) / float(sr)
         emb = spk_model.extract_embedding_from_samples(samples, sr)
         embeddings.append(emb)
+        if sr == 16000:
+            from app.owner_voice import enrollment_vector
+            separated_embeddings.append(enrollment_vector(spk_model, samples))
         durations.append(duration)
 
         path_str = f"memory_sample_{idx+1:02d}"
@@ -123,6 +127,9 @@ def enroll_speaker_from_arrays(
         "avg_alignment": round(avg_consistency, 4),
         "embedding": [float(x) for x in avg_vec],
     }
+
+    if separated_embeddings:
+        profile_data["separated_embedding"] = np.mean(separated_embeddings, axis=0).tolist()
 
     with open(target_profile, "w", encoding="utf-8") as f:
         json.dump(profile_data, f, indent=2)

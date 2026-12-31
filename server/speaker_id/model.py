@@ -4,6 +4,7 @@ Supports VoxCeleb CAM++ and 3D-Speaker ONNX models for lightweight, fast CPU inf
 """
 
 import os
+import sys
 import wave
 import logging
 from pathlib import Path
@@ -14,9 +15,12 @@ import sherpa_onnx
 
 logger = logging.getLogger("speaker_id")
 
-MODELS_DIR = Path(__file__).resolve().parent / "models"
-DATA_DIR = Path(__file__).resolve().parent / "data"
-SAMPLES_DIR = Path(__file__).resolve().parent / "samples"
+# Frozen one-file applications unpack into an ephemeral directory.
+ROOT = (Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Rie-AI" / "speaker_id"
+        if getattr(sys, "frozen", False) else Path(__file__).resolve().parent)
+MODELS_DIR = ROOT / "models"
+DATA_DIR = ROOT / "data"
+SAMPLES_DIR = ROOT / "samples"
 
 # High-accuracy, fast 3D-Speaker CAM++ model (Apache 2.0, ~28MB, 192-dim embedding)
 # Trained on massive multilingual datasets (including multi-accent English and international speech)

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { ArrowLeft, Bot, MessageSquare, ArrowDownLeft, ArrowUpRight } from "lucide-react";
-import { getThreadInfo } from "../services/chatApi";
+import { getSubchatInfo } from "../services/chatApi";
 import { ChatHeader } from "./ChatHeader";
 import { FloatingScheduleSheet } from "./FloatingScheduleSheet";
 import { ChatMessages } from "./ChatMessages";
@@ -125,24 +125,15 @@ export function FloatingChatWindow({
 }) {
   const origin = side === "right" ? "top right" : "top left";
   const [internalParentThreadInfo, setInternalParentThreadInfo] = useState(null);
-  const parentThreadInfo = propParentThreadInfo ?? internalParentThreadInfo;
+  const parentThreadInfo = propParentThreadInfo ??
+    (internalParentThreadInfo?.id === activeThreadId ? internalParentThreadInfo : null);
 
   useEffect(() => {
     if (propParentThreadInfo !== null && propParentThreadInfo !== undefined) return;
     let cancelled = false;
-    if (!activeThreadId) {
-      setInternalParentThreadInfo(null);
-      return;
-    }
-
-    getThreadInfo(activeThreadId)
+    getSubchatInfo(activeThreadId)
       .then((info) => {
-        if (cancelled) return;
-        if (info && info.parent_thread_id) {
-          setInternalParentThreadInfo(info);
-        } else {
-          setInternalParentThreadInfo(null);
-        }
+        if (!cancelled) setInternalParentThreadInfo(info);
       })
       .catch(() => {
         if (!cancelled) setInternalParentThreadInfo(null);

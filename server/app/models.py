@@ -258,7 +258,6 @@ class SettingsResponse(BaseModel):
     speed_mode: str = "thinking"
     hitl_enabled: bool = True
     hitl_mode: str = "always"
-    summarization_trigger_tokens: int = 16000
     summarization_keep_messages: int = 10
 
     # Ollama Settings

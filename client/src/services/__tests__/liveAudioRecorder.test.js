@@ -34,6 +34,7 @@ describe("live microphone capture", () => {
 
   afterEach(() => {
     recorder.stop();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -46,6 +47,121 @@ describe("live microphone capture", () => {
     const bytes = Buffer.from(onChunk.mock.calls[index][0], "base64");
     return Array.from({ length: bytes.length / 2 }, (_, i) => bytes.readInt16LE(i * 2));
   }
+
+  function enableWorklet() {
+    context.audioWorklet = { addModule: vi.fn().mockResolvedValue() };
+    window.AudioWorkletNode = vi.fn(function () {
+      this.port = { close: vi.fn() };
+      this.connect = vi.fn();
+      this.disconnect = vi.fn();
+    });
+  }
+
+  it("recovers a worklet that loads but never delivers PCM on the original device", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    enableWorklet();
+    await recorder.start(onChunk, onVolume);
+    const staleMessage = recorder.processorNode.port.onmessage;
+    vi.advanceTimersByTime(2000);
+    expect(context.createScriptProcessor).toHaveBeenCalledOnce();
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    staleMessage({ data: new Float32Array([1]) });
+    capture(new Float32Array([0.5]));
+    expect(onChunk).toHaveBeenCalledOnce();
+    expect(pcm()).toEqual([16383]);
+    expect(track.stop).not.toHaveBeenCalled();
+  });
+
+  it("tracks frame delivery throughout the call, accepts silence, and cancels on mute", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    enableWorklet();
+    const onError = vi.fn();
+    recorder = new LiveAudioRecorder(onError);
+    await recorder.start(onChunk, onVolume);
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(900);
+      recorder.processorNode.port.onmessage({ data: new Float32Array(512) });
+    }
+    expect(onChunk).toHaveBeenCalledTimes(5);
+    expect(context.createScriptProcessor).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(2000);
+    expect(context.createScriptProcessor).toHaveBeenCalledOnce();
+    await recorder.setMuted(true);
+    vi.advanceTimersByTime(10000);
+    expect(onError).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("releases the microphone and reports an input failure if both processors stall", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    enableWorklet();
+    const onError = vi.fn();
+    recorder = new LiveAudioRecorder(onError);
+    await recorder.start(onChunk, onVolume);
+    vi.advanceTimersByTime(10000);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/No audio frames/));
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(onChunk).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("opens one stream for concurrent starts and discards queued worklet packets after mute", async () => {
+    enableWorklet();
+    const starting = recorder.start(onChunk, onVolume);
+    await Promise.all([starting, recorder.start(onChunk, onVolume)]);
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(context.audioWorklet.addModule).toHaveBeenCalledOnce();
+    expect(window.AudioWorkletNode).toHaveBeenCalledWith(context, "rie-live-microphone", expect.any(Object));
+    expect(context.createScriptProcessor).not.toHaveBeenCalled();
+    const node = recorder.processorNode;
+    const deliver = node.port.onmessage;
+    const frame = { data: new Float32Array(512).fill(0.001) };
+    deliver(frame);
+    expect(pcm()).toEqual(Array(512).fill(32));
+    await recorder.setMuted(true);
+    expect(node.port.close).toHaveBeenCalledOnce();
+    expect(node.port.onmessage).toBeNull();
+    await recorder.setMuted(false);
+    deliver(frame);
+    expect(onChunk).toHaveBeenCalledOnce();
+    recorder.processorNode.port.onmessage(frame);
+    expect(onChunk).toHaveBeenCalledTimes(2);
+  });
+
+  it("cannot revive a stopped recorder while the worklet module loads", async () => {
+    enableWorklet();
+    let finish;
+    context.audioWorklet.addModule.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const starting = recorder.start(onChunk, onVolume);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    recorder.stop();
+    finish();
+    await starting;
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(window.AudioWorkletNode).not.toHaveBeenCalled();
+    expect(context.createScriptProcessor).not.toHaveBeenCalled();
+    expect(recorder.isRecording).toBe(false);
+  });
+
+  it.each(["loading", "processing"])("recovers from a worklet %s error without reopening the device", async (stage) => {
+    enableWorklet();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    if (stage === "loading") context.audioWorklet.addModule.mockRejectedValue(new Error("Unavailable"));
+    await recorder.start(onChunk, onVolume);
+    if (stage === "processing") {
+      const node = recorder.processorNode;
+      node.onprocessorerror();
+      expect(node.port.close).toHaveBeenCalledOnce();
+    }
+    capture(new Float32Array([0.5]));
+    expect(pcm()).toEqual([16383]);
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(track.stop).not.toHaveBeenCalled();
+  });
 
   it("preserves quiet syllables below the old noise gate without modifying input", async () => {
     await recorder.start(onChunk, onVolume);
@@ -210,5 +326,41 @@ describe("live microphone capture", () => {
     await starting;
     expect(recorder.isRecording).toBe(false);
     expect(context.createMediaStreamSource).not.toHaveBeenCalled();
+  });
+});
+
+describe("microphone worklet", () => {
+  let Processor;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.stubGlobal("AudioWorkletProcessor", class {
+      port = { postMessage: vi.fn() };
+    });
+    vi.stubGlobal("registerProcessor", (name, implementation) => {
+      expect(name).toBe("rie-live-microphone");
+      Processor = implementation;
+    });
+    await import("../liveAudioRecorder.worklet.js");
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([16000, 44100, 48000])("preserves 32 ms packets across render quanta at %i Hz", (rate) => {
+    vi.stubGlobal("sampleRate", rate);
+    const worklet = new Processor();
+    expect(worklet.process([[]])).toBe(true);
+    // A 160 ms ramp spans five packets, including fractional sample positions.
+    const ramp = Float32Array.from({ length: rate * 0.16 }, (_, i) => i / rate);
+    for (let i = 0; i < ramp.length; i += 128) {
+      worklet.process([[ramp.subarray(i, i + 128)]]);
+    }
+    expect(worklet.port.postMessage).toHaveBeenCalledTimes(5);
+    worklet.port.postMessage.mock.calls.forEach(([packet, transfers], i) => {
+      expect(packet).toHaveLength(512);
+      expect(transfers[0]).toBe(packet.buffer);
+      expect(packet[0]).toBeCloseTo(i * 512 / 16000, 6);
+      expect(packet[511]).toBeCloseTo((i * 512 + 511) / 16000, 6);
+    });
   });
 });
