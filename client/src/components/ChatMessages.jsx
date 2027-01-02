@@ -1,6 +1,8 @@
+import { UserMessageText } from "./UserMessageText";
+import { TodoPlan, splitPlan } from "./TodoPlan";
 import React, { memo } from "react";
 import { motion } from "framer-motion";
-import { GitBranch, Info, RotateCw, Search, CalendarDays, PenLine, Hammer } from 'lucide-react';
+import { GitBranch, Info, RotateCw, Search, CalendarDays, PenLine, Hammer } from './common/icons';
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolChip, ToolCallGroup, SubAgentActivity } from "./ToolChip";
 import { HITLApproval } from "./HITLApproval";
@@ -15,7 +17,8 @@ import VoiceSubAgentActivity from "./VoiceSubAgentActivity";
 function renderMessageBlocks(blocks, tooltipPlacement, isStreaming, onAnswerQuestion, onCancelSubAgent, onSend, onOpenSubchat) {
   if (!blocks || blocks.length === 0) return null;
 
-  const elements = [];
+  const { plan, rest } = splitPlan(blocks);
+  const elements = plan?.length ? [<TodoPlan key="plan" items={plan} streaming={isStreaming} />] : [];
   let currentToolGroup = [];
 
   const flushToolGroup = () => {
@@ -32,7 +35,7 @@ function renderMessageBlocks(blocks, tooltipPlacement, isStreaming, onAnswerQues
     }
   };
 
-  blocks.forEach((block, idx) => {
+  rest.forEach((block, idx) => {
     if (block.type === "tool") {
       currentToolGroup.push(block);
     } else if (block.type === "voice_tool") {
@@ -102,6 +105,7 @@ function renderMessageBlocks(blocks, tooltipPlacement, isStreaming, onAnswerQues
 }
 
 function ChatMessagesImpl({
+  pinnedPlan,
   messages,
   isLoading,
   streamingBotMessageId,
@@ -155,7 +159,7 @@ function ChatMessagesImpl({
 
   return (
     <main
-      className={`custom-scrollbar pt-12 px-3.5 ${isVoiceActive ? "pb-4" : "pb-20"} flex flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden py-4 min-h-0`}
+      className={`custom-scrollbar pt-12 px-3.5 ${isVoiceActive || pinnedPlan ? "pb-4" : "pb-20"} flex flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden py-4 min-h-0`}
       style={{
         backgroundColor: `rgba(0, 0, 0, var(--floating-chat-opacity, 0.7))`
       }}
@@ -328,26 +332,12 @@ function ChatMessagesImpl({
                 {m.url_previews?.length > 0 && (
                   <LinkPreview previews={m.url_previews} />
                 )}
-                {m.clipboard && (
-                  <div className="mb-2 rounded-lg bg-blue-500/10 border border-blue-500/20 p-2.5">
-                    <div className="flex items-center gap-2 mb-1.5 opacity-80">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-blue-400">
-                        <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-                        <circle cx="9" cy="9" r="2" />
-                      </svg>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400">Clipboard</span>
-                    </div>
-                    <p className="text-[11px] text-neutral-300 line-clamp-4 leading-relaxed font-mono italic">
-                      {m.clipboard}
-                    </p>
-                  </div>
-                )}
                 {m.from === "bot" ? (
                   <div className="flex flex-col gap-2">
                     {renderMessageBlocks(
-                      m.blocks || [{ type: "text", text: m.text }],
+                      pinnedPlan?.message === m ? pinnedPlan.rest : m.blocks || [{ type: "text", text: m.text }],
                       toolTooltipPlacement,
-                      Boolean(m.isPartial) || (isLoading && m.id === streamingBotMessageId),
+                      isLoading && m.id === streamingBotMessageId,
                       onAnswerQuestion || ((_id, text) => onSend(text)),
                       onCancelSubAgent,
                       onSend,
@@ -361,7 +351,7 @@ function ChatMessagesImpl({
                     )}
                   </div>
                 ) : (
-                  m.text
+                  <UserMessageText text={m.text} clipboard={m.clipboard} />
                 )}
               </div>
             </div>

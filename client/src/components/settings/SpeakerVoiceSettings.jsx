@@ -10,7 +10,7 @@ import {
   Plus,
   X,
   ShieldCheck,
-} from "lucide-react";
+} from "../common/icons";
 import {
   getSpeakerStatus,
   getSpeakerProfile,

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Pencil, Trash2, Shield, Brain, ChevronDown } from 'lucide-react';
+import { Plus, Pencil, Trash2, Shield, Brain, ChevronDown } from '../common/icons';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   fetchSkills,

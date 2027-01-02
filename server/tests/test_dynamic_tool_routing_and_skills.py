@@ -396,6 +396,20 @@ class TestDynamicToolRouting(unittest.TestCase):
 
 class TestSkillPreloading(unittest.TestCase):
 
+    def test_thread_skills_loaded_once_per_step(self):
+        from unittest.mock import patch
+
+        rows = [dict(id=k, name=k, content=k, enabled=False)
+                for k in ("configured", "attached", "disabled")]
+        config = {"configurable": {"thread_id": "t", "skill_ids": ["configured"]}}
+        with patch("langgraph.config.get_config", return_value=config), \
+             patch("app.database.list_skills", return_value=rows), \
+             patch("app.database.list_thread_skills", return_value=[rows[1]]) as lookup:
+            sections, available = SkillMiddleware()._build_skills_sections()
+        lookup.assert_called_once_with("t")
+        self.assertEqual(sections, ["### Skill: configured\nconfigured", "### Skill: attached\nattached"])
+        self.assertEqual(available, [])
+
     def test_skill_query_matching(self):
         self.assertTrue(
             SkillMiddleware._matches_skill_query(
@@ -548,3 +562,47 @@ class TestSkillPreloading(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_desktop_skill_trigger_variants():
+    match = SkillMiddleware._matches_skill_query
+    for query in ("open note pad and move window 20px left, write salman",
+                  "open Notepad", "resize the active window", "press Ctrl+C"):
+        assert match("Computer Use Guide", "", query)
+    assert not match("Network & Downloads", "", "summarize the report")
+    assert not match("File & Directory Operations", "", "start a conversation")
+    assert not match("Windows System Tasks", "", "write a program")
+
+
+def test_attached_skills_override_automatic_filters():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from langchain_core.messages import HumanMessage
+    rows = [dict(id=name, name=name, content="instructions", enabled=True)
+            for name in ("Computer Use Guide", "CamoFox Browser")]
+    request = SimpleNamespace(messages=[HumanMessage(content="read my email")],
+                              tools=[SimpleNamespace(name="gmail_read")])
+    config = {"configurable": {"skill_ids": [row["id"] for row in rows]}}
+    with patch("langgraph.config.get_config", return_value=config), patch("app.database.list_skills", return_value=rows):
+        active, available = SkillMiddleware()._build_skills_sections(request)
+    assert len(active) == 2 and not available
+
+
+def test_desktop_subagent_gets_enabled_guide_for_followup():
+    from app.agent import SubagentSkillMiddleware
+    from unittest.mock import patch
+    row = dict(id="desktop", name="Computer Use Guide", content="instructions", enabled=True)
+    middleware = SubagentSkillMiddleware("desktop_controller")
+    with patch("app.database.list_skills", return_value=[row]):
+        active = middleware._build_skills_sections()[0]
+        assert len(active) == 1 and active[0].startswith("### Skill: Computer Use Guide\ninstructions")
+        assert "element_id" in active[0]
+        row["enabled"] = False
+        assert middleware._build_skills_sections() == ([], [])
+
+
+def test_explicit_todo_requests_survive_casual_greeting():
+    from app.agent import ToolNeedMiddleware
+    assert ToolNeedMiddleware._needs_tools("Hello, make a checklist", [])
+    assert ToolNeedMiddleware._needs_tools("Hi, use todos", [])
+    assert not ToolNeedMiddleware._needs_tools("Hello", [])

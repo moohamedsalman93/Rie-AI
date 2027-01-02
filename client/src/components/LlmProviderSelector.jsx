@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown } from './common/icons';
 import { PROVIDERS } from './settings/constants';
 
 export function LlmProviderSelector({

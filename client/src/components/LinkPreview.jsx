@@ -1,4 +1,4 @@
-import { ExternalLink, Globe } from "lucide-react";
+import { ExternalLink, Globe } from "./common/icons";
 
 async function openExternal(href) {
   if (!href) return;

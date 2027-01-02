@@ -910,11 +910,12 @@ export class LiveVoiceSession {
           this.tools.delete(msg.id);
           break;
         }
+        const requestArgs = this.tools.get(msg.id)?.args;
         this.tools.delete(msg.id);
         // Local execution is finished, but the spoken answer is still pending.
         // This must not return to Listening just because an earlier preamble ended.
         if (msg.status !== "cancelled") this.turnComplete = false;
-        this.onToolResult(msg);
+        this.onToolResult(msg.name === "spawn_subagent" ? { args: requestArgs, ...msg } : msg);
         this.updateStatus();
         break;
       case "job_status":

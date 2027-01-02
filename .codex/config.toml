@@ -1,0 +1,5 @@
+[mcp_servers.gitnexus]
+command = "cmd.exe"
+args = ["/d", "/c", "scripts\\rie-gitnexus.cmd", "mcp"]
+startup_timeout_sec = 60
+tool_timeout_sec = 120

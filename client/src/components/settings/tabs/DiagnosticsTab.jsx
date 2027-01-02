@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Activity, RefreshCw, Copy, Check, Trash2, Database, AlertCircle } from 'lucide-react';
+import { Activity, RefreshCw, Copy, Check, Trash2, Database, AlertCircle } from '../../common/icons';
 import { getLogs, vacuumCheckpointDb } from '../../../services/chatApi';
 import InfoTooltip from '../InfoTooltip';
 

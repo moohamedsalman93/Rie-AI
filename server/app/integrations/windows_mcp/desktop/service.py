@@ -1,3 +1,6 @@
+from itertools import count
+from app.integrations.windows_mcp.watch_cursor import OVERLAY_HANDLES
+from app.integrations.windows_mcp.input_gate import gate
 from app.powershell_capture import strip_clixml_noise, wrap_for_capture
 from app.integrations.windows_mcp.desktop.config import BROWSER_NAMES, PROCESS_PER_MONITOR_DPI_AWARE
 from app.integrations.windows_mcp.desktop.views import DesktopState, App, Size, Status
@@ -10,6 +13,7 @@ from fuzzywuzzy import process
 from psutil import Process
 from time import sleep
 from PIL import Image
+import win32api
 import win32process
 import subprocess
 import win32gui
@@ -39,8 +43,13 @@ except Exception:
 import uiautomation as uia
 import pyautogui as pg
 
-pg.FAILSAFE=False
-pg.PAUSE=1.0
+
+class TargetError(ValueError):
+    pass
+
+
+_element_ids = count(1)
+
 
 class Desktop:
     def __init__(self):
@@ -55,12 +64,14 @@ class Desktop:
     def get_state(self,use_vision:bool=False,use_dom:bool=False,as_bytes:bool=False,scale:float=1.0)->DesktopState:
         sleep(0.1)
         apps=self.get_apps()
-        active_app=self.get_active_app()
+        active_app=self.get_active_app(apps)
         if active_app is not None and active_app in apps:
             apps.remove(active_app)
         logger.debug(f"Active app: {active_app}")
         logger.debug(f"Apps: {apps}")
         tree_state=self.tree.get_state(active_app,apps,use_dom=use_dom)
+        for node in tree_state.interactive_nodes + tree_state.scrollable_nodes:
+            node.element_id = next(_element_ids)
         if use_vision:
             screenshot=self.tree.get_annotated_screenshot(tree_state.interactive_nodes,scale=scale)
             if as_bytes:
@@ -69,8 +80,9 @@ class Desktop:
                 screenshot=bytes_io.getvalue()
         else:
             screenshot=None
-        self.desktop_state=DesktopState(apps= apps,active_app=active_app,screenshot=screenshot,tree_state=tree_state)
-        return self.desktop_state
+        state = DesktopState(apps= apps,active_app=active_app,screenshot=screenshot,tree_state=tree_state)
+        self.desktop_state = state
+        return state
     
     def get_window_element_from_element(self,element:uia.Control)->uia.Control|None:
         while element is not None:
@@ -79,10 +91,10 @@ class Desktop:
             element = element.GetParentControl()
         return None
     
-    def get_active_app(self)->App|None:
+    def get_active_app(self, apps=None)->App|None:
         try:
             handle=uia.GetForegroundWindow()
-            for app in self.get_apps():
+            for app in (self.get_apps() if apps is None else apps):
                 if app.handle!=handle:
                     continue
                 return app
@@ -142,13 +154,13 @@ class Desktop:
         return process.name() in BROWSER_NAMES
     
     def get_default_language(self)->str:
-        command="Get-Culture | Select-Object Name,DisplayName | ConvertTo-Csv -NoTypeInformation"
-        response,_=self.execute_command(command)
-        reader=csv.DictReader(io.StringIO(response))
-        return "".join([row.get('DisplayName') for row in reader])
-    
+        locale_name = ctypes.create_unicode_buffer(85)
+        if ctypes.windll.kernel32.GetUserDefaultLocaleName(locale_name, len(locale_name)):
+            return locale_name.value
+        return "unknown"
+
     def resize_app(self,size:tuple[int,int]=None,loc:tuple[int,int]=None)->tuple[str,int]:
-        active_app=self.desktop_state.active_app
+        active_app=self.get_active_app()
         if active_app is None:
             return "No active app found",1
         if active_app.status==Status.MINIMIZED:
@@ -215,7 +227,7 @@ class Desktop:
         return response,status
     
     def switch_app(self,name:str):
-        apps={app.name:app for app in [self.desktop_state.active_app]+self.desktop_state.apps if app is not None}
+        apps={app.name:app for app in self.get_apps()}
         matched_app:Optional[tuple[str,float]]=process.extractOne(name,list(apps.keys()),score_cutoff=70)
         if matched_app is None:
             return (f'Application {name.title()} not found.',1)
@@ -280,14 +292,54 @@ class Desktop:
         bounding_rectangle=element_handle.BoundingRectangle
         return bounding_rectangle.xcenter(),bounding_rectangle.ycenter()
         
+    def resolve_target(self, loc, element_id):
+        if element_id is None:
+            return loc
+        if loc is not None:
+            raise TargetError("Specify either coordinates or element_id, not both.")
+        state = self.desktop_state
+        stale = "Target unavailable or changed. Call get_desktop_state again."
+        if not state:
+            raise TargetError(stale)
+        tree = state.tree_state
+        node = next((n for n in tree.interactive_nodes + tree.scrollable_nodes
+                     if n.element_id == element_id), None)
+        if not node or not node.runtime_id or node.bounding_box.width <= 0 or node.bounding_box.height <= 0:
+            raise TargetError(stale)
+        x, y = node.center.x, node.center.y
+        try:
+            if state.active_app and uia.GetForegroundWindow() != state.active_app.handle:
+                raise TargetError(stale)
+            # A hit can be a text child of the requested button or scroll pane.
+            hit = uia.ControlFromPoint(x, y)
+            for _ in range(16):
+                if hit is None:
+                    break
+                if tuple(hit.GetRuntimeId() or ()) == node.runtime_id:
+                    if hit.IsEnabled and not hit.IsOffscreen and self.desktop_state is state:
+                        return [x, y]
+                    break
+                hit = hit.GetParentControl()
+        except Exception as exc:
+            raise TargetError(stale) from exc
+        raise TargetError(stale)
+
     def click(self,loc:tuple[int,int],button:str='left',clicks:int=2):
         x,y=loc
-        pg.click(x,y,button=button,clicks=clicks,duration=0.1)
+        self.move(loc)
+        for _ in range(clicks):
+            gate.check(loc)
+            pg.click(x, y, button=button, _pause=False)
+            gate.clicked(loc)
+            sleep(0.08)
 
     def type(self,loc:Optional[tuple[int,int]]=None,text:str='',caret_position:Literal['start','end','none']='none',clear:Literal['true','false']='false',press_enter:Literal['true','false']='false'):
         if loc is not None:
             x,y=loc
+            self.move(loc)
+            gate.check(loc)
             pg.leftClick(x,y)
+            gate.clicked(loc)
         if caret_position == 'start':
             pg.press('home')
         elif caret_position == 'end':
@@ -296,55 +348,62 @@ class Desktop:
             pass
         if clear=='true':
             pg.sleep(0.5)
+            gate.check()
             pg.hotkey('ctrl','a')
+            gate.check()
             pg.press('backspace')
-        pg.typewrite(text,interval=0.02)
+        # Windows Unicode keyboard events carry one UTF-16 code unit each.
+        for char in text.replace('\r\n', '\n').replace('\r', '\n'):
+            gate.check()
+            pg.failSafeCheck()
+            if char in ('\n', '\t'):
+                pg.press('enter' if char == '\n' else 'tab')
+            elif char.isascii():
+                pg.write(char, _pause=False)
+            else:
+                encoded = char.encode('utf-16-le')
+                for i in range(0, len(encoded), 2):
+                    unit = int.from_bytes(encoded[i:i+2], 'little')
+                    if not uia.SendUnicodeChar(chr(unit)):
+                        raise RuntimeError("Windows blocked keyboard input")
+            sleep(0.01)
         if press_enter=='true':
+            gate.check()
             pg.press('enter')
 
     def scroll(self,loc:tuple[int,int]=None,type:Literal['horizontal','vertical']='vertical',direction:Literal['up','down','left','right']='down',wheel_times:int=1)->str|None:
-        if loc:
+        axes = {"vertical": ("up", "down"), "horizontal": ("left", "right")}
+        if direction not in axes.get(type, ()):
+            raise ValueError(f"Invalid direction {direction} for {type} scrolling")
+        pg.failSafeCheck()
+        if loc is not None:
             self.move(loc)
-        match type:
-            case 'vertical':
-                match direction:
-                    case 'up':
-                        uia.WheelUp(wheel_times)
-                    case 'down':
-                        uia.WheelDown(wheel_times)
-                    case _:
-                        return 'Invalid direction. Use "up" or "down".'
-            case 'horizontal':
-                match direction:
-                    case 'left':
-                        pg.keyDown('Shift')
-                        pg.sleep(0.05)
-                        uia.WheelUp(wheel_times)
-                        pg.sleep(0.05)
-                        pg.keyUp('Shift')
-                    case 'right':
-                        pg.keyDown('Shift')
-                        pg.sleep(0.05)
-                        uia.WheelDown(wheel_times)
-                        pg.sleep(0.05)
-                        pg.keyUp('Shift')
-                    case _:
-                        return 'Invalid direction. Use "left" or "right".'
-            case _:
-                return 'Invalid type. Use "horizontal" or "vertical".'
-        return None
-    
+        gate.check(loc)
+        if type == "horizontal":
+            # PyAutoGUI on Windows maps hscroll to the vertical wheel.
+            delta = 120 * wheel_times * (1 if direction == "right" else -1)
+            win32api.mouse_event(0x01000, 0, 0, delta, 0)  # MOUSEEVENTF_HWHEEL
+        elif direction == "up":
+            uia.WheelUp(wheel_times)
+        else:
+            uia.WheelDown(wheel_times)
+
     def drag(self,loc:tuple[int,int]):
         x,y=loc
-        pg.sleep(0.5)
+        gate.check(loc)
         pg.dragTo(x,y,duration=0.6)
 
     def move(self,loc:tuple[int,int]):
         x,y=loc
-        pg.moveTo(x,y,duration=0.1)
+        pg.moveTo(x, y, duration=0.28, tween=pg.easeInOutQuad, _pause=False)
 
     def shortcut(self,shortcut:str):
-        shortcut=shortcut.split('+')
+        aliases = {"control": "ctrl", "windows": "win", "escape": "esc", "return": "enter"}
+        parts = [part.strip().lower() for part in shortcut.split("+")]
+        shortcut = [aliases.get(part, part) for part in parts]
+        for key in shortcut:
+            if not pg.isValidKey(key):
+                raise ValueError(f"Unknown key: {key!r}")
         if len(shortcut)>1:
             pg.hotkey(*shortcut)
         else:
@@ -402,6 +461,8 @@ class Desktop:
             apps = []
             for depth, child in enumerate(children):
                 if isinstance(child,(uia.WindowControl,uia.PaneControl)):
+                    if child.NativeWindowHandle in OVERLAY_HANDLES:
+                        continue
                     window_pattern=child.GetPattern(uia.PatternId.WindowPattern)
                     if (window_pattern is None):
                         continue

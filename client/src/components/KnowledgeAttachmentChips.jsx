@@ -1,19 +1,9 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { BookOpen, Lock } from 'lucide-react';
+import { BookOpen, Lock, X } from './common/icons';
 
-const dismissIcon = (
-  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-    <line x1="18" y1="6" x2="6" y2="18" />
-    <line x1="6" y1="6" x2="18" y2="18" />
-  </svg>
-);
+const dismissIcon = <X size={12} />;
 
-const dismissIconCompact = (
-  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <line x1="18" y1="6" x2="6" y2="18" />
-    <line x1="6" y1="6" x2="18" y2="18" />
-  </svg>
-);
+const dismissIconCompact = <X size={10} />;
 
 export function KnowledgeAttachmentChips({ attachedKnowledge = [], onDetach, variant = 'default' }) {
   if (!attachedKnowledge.length) return null;

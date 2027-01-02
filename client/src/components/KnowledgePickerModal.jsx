@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { BookOpen, X, Loader2 } from 'lucide-react';
+import { BookOpen, X, Loader2 } from './common/icons';
 import { listKnowledge } from '../services/knowledgeApi';
 
 function KnowledgePickerContent({ packs, loading, error, attachedIds, onSelect, onClose, showHeader = true }) {

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from langchain_core.tools import tool, StructuredTool
 from langchain_core.messages import ToolMessage
 from app.trajectory import trajectory_store, TaskEvent
-from app.error_classifier import classify_tool_error, ErrorCategory
+from app.error_classifier import classify_tool_error, ErrorCategory, failure_detail
 from app.hitl import hitl_manager
 
 _logger = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ class BatchedExecutor:
     Executes a BatchedPlan while recording telemetry and checking safety boundaries.
     """
     def __init__(self, tool_registry: Optional[Dict[str, Any]] = None):
-        self.tool_registry = tool_registry or {}
+        self.tool_registry = tool_registry if tool_registry is not None else {}
 
     async def execute_plan(
         self,
@@ -61,7 +61,6 @@ class BatchedExecutor:
             tool_name = step.tool_name
             tool_args = step.args
             step_id = step.step_id
-            t0 = time.time()
 
             # 1. HITL Safety Gate Check
             approval_req = hitl_manager.is_approval_required(task_id, thread_id, tool_name, tool_args)
@@ -106,8 +105,8 @@ class BatchedExecutor:
                     "status": "error",
                     "error": err_msg
                 })
+                overall_status = "failed"
                 if plan.stop_on_error:
-                    overall_status = "failed"
                     break
                 continue
 
@@ -129,16 +128,17 @@ class BatchedExecutor:
             output_content = None
 
             while not step_success:
+                t0 = time.time()
                 try:
                     if hasattr(target_tool, "ainvoke"):
                         raw_res = await target_tool.ainvoke(tool_args)
                     elif hasattr(target_tool, "invoke"):
-                        raw_res = target_tool.invoke(tool_args)
+                        raw_res = await asyncio.to_thread(target_tool.invoke, tool_args)
                     elif callable(target_tool):
                         if asyncio.iscoroutinefunction(target_tool):
                             raw_res = await target_tool(**tool_args)
                         else:
-                            raw_res = target_tool(**tool_args)
+                            raw_res = await asyncio.to_thread(target_tool, **tool_args)
                     else:
                         raise ValueError(f"Target tool '{tool_name}' is not callable.")
 
@@ -146,22 +146,9 @@ class BatchedExecutor:
                     output_content = getattr(raw_res, "content", raw_res)
 
                     # Check for transient error in output
-                    classification = classify_tool_error(tool_name, output=output_content)
-                    if classification.category == ErrorCategory.TRANSIENT and classification.retry_recommended and retries < max_retries:
-                        retries += 1
-                        trajectory_store.record_event(TaskEvent(
-                            task_id=task_id,
-                            thread_id=thread_id,
-                            event_type="retry.decided",
-                            step_number=step_number,
-                            tool_name=tool_name,
-                            duration=dur,
-                            status="retrying",
-                            error=classification.reason,
-                            metadata={"step_id": step_id, "retry_count": retries}
-                        ))
-                        await asyncio.sleep(classification.backoff_seconds * retries)
-                        continue
+                    detail = failure_detail(output_content)
+                    if detail:
+                        raise RuntimeError(detail)
 
                     # Record tool.completed
                     trajectory_store.record_event(TaskEvent(
@@ -224,14 +211,19 @@ class BatchedExecutor:
                         "duration": round(dur, 2),
                         "error": str(exc)
                     })
-                    if plan.stop_on_error:
-                        overall_status = "failed"
+                    overall_status = "failed"
                     break
 
-            if overall_status in ("failed", "suspended_for_approval"):
+            if plan.stop_on_error and overall_status == "failed":
                 break
 
+        failures = [r for r in results if r["status"] == "error"]
+        summary = {}
+        if failures and overall_status == "failed":
+            first = failures[0]
+            summary["error"] = f"Step {first['step_id']} failed: {first['error']}"
         return {
+            **summary,
             "plan_id": plan.plan_id,
             "overall_status": overall_status,
             "completed_steps": len([r for r in results if r.get("status") == "ok"]),
@@ -240,18 +232,20 @@ class BatchedExecutor:
         }
 
 
-# Global tool registry for batched execution
-batched_tool_registry: Dict[str, Any] = {}
-batched_executor = BatchedExecutor(batched_tool_registry)
+def build_batch_tool(tools: Dict[str, Any]) -> StructuredTool:
+    """Bind a batch to the tools available to this agent instance."""
+    executor = BatchedExecutor(tools)
 
+    @tool(args_schema=BatchedPlanInput)
+    async def execute_batched_plan(
+        steps: List[BatchedStepInput],
+        plan_id: Optional[str] = None,
+        stop_on_error: bool = True
+    ) -> str:
+        """Execute sequential tool steps with per-step approval and error reporting."""
+        plan = BatchedPlanInput(steps=steps, stop_on_error=stop_on_error)
+        if plan_id is not None:
+            plan.plan_id = plan_id
+        return json.dumps(await executor.execute_plan(plan), ensure_ascii=False, default=str)
 
-@tool(args_schema=BatchedPlanInput)
-async def execute_batched_plan(
-    plan_id: str,
-    steps: List[BatchedStepInput],
-    stop_on_error: bool = True
-) -> str:
-    """Execute a deterministic multi-step tool plan sequentially in a single turn with full safety and event telemetry."""
-    plan = BatchedPlanInput(plan_id=plan_id, steps=steps, stop_on_error=stop_on_error)
-    res = await batched_executor.execute_plan(plan)
-    return json.dumps(res, indent=2, ensure_ascii=False)
+    return execute_batched_plan

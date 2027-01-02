@@ -51,7 +51,7 @@ describe("SwarmPanel", () => {
       />
     );
 
-    expect(html).toContain("Swarm");
+    expect(html).toContain("Agents");
     expect(html).toContain("2 running");
     expect(html).toContain("This Chat (1)");
     expect(html).toContain("Other Chats (2)");
@@ -63,7 +63,7 @@ describe("SwarmPanel", () => {
     expect(html).toContain('aria-label="Stop subagent"');
     expect(html).toContain("Main Chat");
     expect(html).toContain("Main");
-    expect(html).toContain("Subagent");
+    expect(html).toContain("Open conversation");
   });
 
   it("renders empty state when no subagents exist", () => {
@@ -84,6 +84,6 @@ describe("SwarmPanel", () => {
     );
 
     expect(html).toContain("Idle");
-    expect(html).toContain("No subagent activity yet");
+    expect(html).toContain("No agent activity yet");
   });
 });

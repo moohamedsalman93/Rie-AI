@@ -10,6 +10,8 @@ from enum import Enum
 from dataclasses import dataclass
 from typing import Optional, Any
 import subprocess
+import json
+import re
 import httpx
 
 
@@ -63,6 +65,36 @@ FATAL_KEYWORDS = (
 )
 
 
+def failure_detail(output: Any) -> str:
+    """Only examine explicit errors. Tool payloads can contain arbitrary text."""
+    if isinstance(output, str):
+        text = output.strip()
+        if text.startswith("{"):
+            try:
+                output = json.loads(text)
+            except (ValueError, RecursionError):
+                return ""
+        elif re.match(r"^(?:\[?error\b|failed:|timeout:|http(?:/\d\.\d)? [45]\d\d\b)", text, re.I):
+            return text
+        else:
+            return ""
+    if not isinstance(output, dict):
+        return ""
+    status = str(output.get("status", "")).lower()
+    if status in ("ok", "success", "completed") or output.get("success") is True:
+        return ""
+    if (status in ("error", "failed", "failure") or output.get("success") is False
+            or output.get("returncode") or output.get("error")):
+        return str(output.get("error") or output.get("stderr") or output.get("message") or "Tool failed")
+    return ""
+
+
+def _matches(keyword: str, text: str) -> bool:
+    if keyword.isdigit():
+        return bool(re.search(rf"\b{keyword}\b", text))
+    return keyword in text
+
+
 def classify_tool_error(
     tool_name: str,
     error: Optional[Any] = None,
@@ -79,22 +111,31 @@ def classify_tool_error(
             err_str += str(error) + " "
 
     if output is not None:
-        if isinstance(output, str):
-            err_str += output
-        elif isinstance(output, dict):
-            err_str += f"{output.get('error', '')} {output.get('stderr', '')} {output.get('message', '')}"
+        err_str += failure_detail(output)
 
     err_lower = err_str.lower()
 
     # 1. Check FATAL keywords first
     for kw in FATAL_KEYWORDS:
-        if kw in err_lower:
+        if _matches(kw, err_lower):
             return ErrorClassification(
                 category=ErrorCategory.FATAL,
                 reason=f"Fatal access/permission error detected: '{kw}'",
                 retry_recommended=False,
                 max_retries=0
             )
+
+    # A timeout can arrive after the operation has already taken effect.
+    if tool_name in (
+        "run_terminal_command", "execute_batched_plan", "app_control", "mouse_click",
+        "keyboard_type", "scroll_mouse", "drag_mouse", "move_mouse", "press_keys",
+    ):
+        return ErrorClassification(
+            category=ErrorCategory.RECOVERABLE,
+            reason="Return execution details without replaying side effects.",
+            retry_recommended=False,
+            max_retries=0,
+        )
 
     # 2. Check TRANSIENT exceptions & keywords
     if error is not None:
@@ -108,7 +149,7 @@ def classify_tool_error(
             )
 
     for kw in TRANSIENT_KEYWORDS:
-        if kw in err_lower:
+        if _matches(kw, err_lower):
             return ErrorClassification(
                 category=ErrorCategory.TRANSIENT,
                 reason=f"Transient system/network failure detected: '{kw}'",

@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { useLayoutEffect, useRef } from "react";
+import { Trash2, X } from "./common/icons";
 
 export function Terminal({ isOpen, onClose, onClear, logs = [] }) {
     const scrollRef = useRef(null);
@@ -42,20 +43,13 @@ export function Terminal({ isOpen, onClose, onClear, logs = [] }) {
                                 className="rounded p-1 text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300 transition-colors"
                                 title="Clear Terminal"
                             >
-                                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M3 6h18"></path>
-                                    <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                                    <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                                </svg>
+                                <Trash2 size={12} />
                             </button>
                             <button
                                 onClick={onClose}
                                 className="rounded p-1 text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300 font-mono"
                             >
-                                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                    <line x1="18" y1="6" x2="6" y2="18"></line>
-                                    <line x1="6" y1="6" x2="18" y2="18"></line>
-                                </svg>
+                                <X size={12} />
                             </button>
                         </div>
                     </div>

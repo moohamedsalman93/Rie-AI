@@ -1,12 +1,14 @@
+import { TodoPlan } from "./TodoPlan";
 import { motion, AnimatePresence } from "framer-motion";
 import { useState, useRef } from "react";
-import { Mic } from "lucide-react";
+import { Mic, Upload, X, Monitor, Folder, Clipboard, Plus, FileText, Paperclip, Square, Send } from "./common/icons";
 import { KnowledgeAttachmentChips } from "./KnowledgeAttachmentChips";
 import { KnowledgePickerModal } from "./KnowledgePickerModal";
 import { AttachmentPopover } from "./AttachmentPopover";
 import VoiceControls from "./VoiceControls";
 
 export function ChatInputArea({
+  pinnedPlan,
   input,
   setInput,
   isLoading,
@@ -101,7 +103,10 @@ export function ChatInputArea({
           }
         }
       }}
-      className="w-[95%] absolute bottom-0 left-1/2 -translate-x-1/2 p-2 py-3 z-10"
+      style={pinnedPlan ? { backgroundColor: "rgba(0, 0, 0, var(--floating-chat-opacity, 0.7))" } : undefined}
+      className={pinnedPlan
+        ? "relative w-full shrink-0 px-[calc(2.5%+0.5rem)] pb-3 z-10"
+        : "w-[95%] absolute bottom-0 left-1/2 -translate-x-1/2 p-2 py-3 z-10"}
     >
       <AnimatePresence>
         {(isDragging || isWindowDraggingFile) && (
@@ -112,17 +117,16 @@ export function ChatInputArea({
             className="absolute inset-0 z-[100] mb-2 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/50 bg-emerald-500/10 backdrop-blur-sm pointer-events-none"
           >
             <div className="flex flex-col items-center gap-2 text-emerald-400">
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="17 8 12 3 7 8" />
-                <line x1="12" y1="3" x2="12" y2="15" />
-              </svg>
+              <Upload size={18} />
               <span className="text-xs font-bold  tracking-wider">Drop files to attach</span>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
-      <div className="flex flex-col gap-2">
+      <div className={pinnedPlan
+        ? "flex flex-col gap-2 rounded-2xl border border-neutral-800 bg-neutral-900 p-1.5 pt-0 shadow-xl"
+        : "flex flex-col gap-2"}>
+        {pinnedPlan && <TodoPlan key={pinnedPlan.message.id} items={pinnedPlan.items} streaming={isLoading} attached />}
         <AnimatePresence>
           {attachedImage && (
             <motion.div
@@ -138,10 +142,7 @@ export function ChatInputArea({
                 onClick={() => setAttachedImage(null)}
                 className="absolute -right-2 -top-2 rounded-full bg-red-500 p-1 text-white shadow-md hover:bg-red-600"
               >
-                <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
+                <X size={10} />
               </button>
             </motion.div>
           )}
@@ -154,21 +155,14 @@ export function ChatInputArea({
             >
               <div className="flex items-center gap-2 rounded-lg bg-emerald-500/20 border border-emerald-500/30 px-2.5 py-1.5 backdrop-blur-md">
                 <div className="flex h-5 w-5 items-center justify-center rounded bg-emerald-500/20 text-emerald-400">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect width="20" height="14" x="2" y="3" rx="2" />
-                    <path d="M8 21h8" />
-                    <path d="M12 17v4" />
-                  </svg>
+                  <Monitor size={12} />
                 </div>
                 <span className="text-xs font-semibold text-emerald-400">@current_screen</span>
                 <button
                   onClick={() => setIsScreenAttached(false)}
                   className="ml-1 rounded-full p-0.5 text-emerald-400/60 hover:bg-emerald-500/20 hover:text-emerald-400 transition-colors"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
+                  <X size={12} />
                 </button>
               </div>
             </motion.div>
@@ -182,19 +176,14 @@ export function ChatInputArea({
             >
               <div className="flex items-center gap-2 rounded-lg bg-amber-500/20 border border-amber-500/30 px-2.5 py-1.5 backdrop-blur-md">
                 <div className="flex h-5 w-5 items-center justify-center rounded bg-amber-500/20 text-amber-400">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-                  </svg>
+                  <Folder size={12} />
                 </div>
                 <span className="text-xs font-semibold text-amber-400">@{projectRootChip}</span>
                 <button
                   onClick={() => { setProjectRoot(null); setProjectRootChip(null); }}
                   className="ml-1 rounded-full p-0.5 text-amber-400/60 hover:bg-amber-500/20 hover:text-amber-400 transition-colors"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
+                  <X size={12} />
                 </button>
               </div>
             </motion.div>
@@ -208,20 +197,14 @@ export function ChatInputArea({
             >
               <div className="flex items-center gap-2 rounded-lg bg-blue-500/20 border border-blue-500/30 px-2.5 py-1.5 backdrop-blur-md">
                 <div className="flex h-5 w-5 items-center justify-center rounded bg-blue-500/20 text-blue-400">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-                    <circle cx="9" cy="9" r="2" />
-                  </svg>
+                  <Clipboard size={12} />
                 </div>
                 <span className="text-xs font-semibold text-blue-400 max-w-[120px] truncate">@clipboard</span>
                 <button
                   onClick={() => setAttachedClipboardText(null)}
                   className="ml-1 rounded-full p-0.5 text-blue-400/60 hover:bg-blue-500/20 hover:text-blue-400 transition-colors"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
+                  <X size={12} />
                 </button>
               </div>
             </motion.div>
@@ -240,10 +223,7 @@ export function ChatInputArea({
                 title="Click to insert selected text into input field"
               >
                 <div className="flex h-5 w-5 items-center justify-center rounded bg-pink-500/20 text-pink-400">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="12" y1="5" x2="12" y2="19" />
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                  </svg>
+                  <Plus size={12} />
                 </div>
                 <span className="text-xs font-semibold text-pink-300 max-w-[200px] truncate">
                   Add Selection: "{kioskSelection}"
@@ -254,10 +234,7 @@ export function ChatInputArea({
                 className="absolute -right-1.5 -top-1.5 rounded-full bg-neutral-800 border border-white/10 p-0.5 text-neutral-400 hover:text-white"
                 title="Dismiss"
               >
-                <svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
+                <X size={8} />
               </button>
             </motion.div>
           )}
@@ -271,10 +248,7 @@ export function ChatInputArea({
             >
               <div className="flex items-center gap-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30 px-2.5 py-1.5 backdrop-blur-md">
                 <div className="flex h-5 w-5 items-center justify-center rounded bg-cyan-500/20 text-cyan-400">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
-                    <polyline points="14 2 14 8 20 8" />
-                  </svg>
+                  <FileText size={12} />
                 </div>
                 <span className="text-xs font-semibold text-cyan-400 max-w-[120px] truncate" title={file.name}>@{file.name}</span>
                 <span className="text-[10px] text-cyan-500/50">{file.size > 1024 ? `${(file.size / 1024).toFixed(0)}KB` : `${file.size}B`}</span>
@@ -282,10 +256,7 @@ export function ChatInputArea({
                   onClick={() => onRemoveAttachedFile?.(idx)}
                   className="ml-0.5 rounded-full p-0.5 text-cyan-400/60 hover:bg-cyan-500/20 hover:text-cyan-400 transition-colors"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
+                  <X size={12} />
                 </button>
               </div>
             </motion.div>
@@ -305,9 +276,7 @@ export function ChatInputArea({
                 {isCapturing ? (
                   <div className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-400 border-t-transparent" />
                 ) : (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                  </svg>
+                  <Paperclip size={18} />
                 )}
               </button>
 
@@ -388,9 +357,7 @@ export function ChatInputArea({
                 >
                   <div className="relative flex items-center justify-center">
                     <div className="absolute h-6 w-6 animate-spin rounded-full border-2 border-red-500/30 border-t-red-500" />
-                    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                      <rect x="6" y="6" width="12" height="12" rx="1" />
-                    </svg>
+                    <Square size={12} fill="currentColor" />
                   </div>
                 </motion.button>
               ) : hasContent ? (
@@ -406,10 +373,7 @@ export function ChatInputArea({
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-neutral-700 hover:bg-neutral-600 text-neutral-100 shadow-sm transition active:scale-95"
                   title="Send message"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m22 2-7 20-4-9-9-4Z" />
-                    <path d="M22 2 11 13" />
-                  </svg>
+                  <Send size={18} />
                 </motion.button>
               ) : (
                 <motion.button

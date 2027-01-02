@@ -1,44 +1,46 @@
 import React, { useState, useEffect, useRef, memo } from "react";
-import { ChevronDown, ChevronRight, Copy, Check } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Check } from "./common/icons";
 
 function ThinkingBlockImpl({ block, isStreaming = false }) {
-  const [isExpanded, setIsExpanded] = useState(Boolean(block.isThinking));
+  const active = Boolean(isStreaming && block.isThinking);
+  const interrupted = Boolean(block.isThinking && !isStreaming);
+  const [isExpanded, setIsExpanded] = useState(Boolean(active));
   const [copied, setCopied] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(() => {
     if (block.elapsedMs) return Math.round(block.elapsedMs / 1000);
     return 0;
   });
   const contentRef = useRef(null);
-  const wasThinkingRef = useRef(block.isThinking);
+  const wasThinkingRef = useRef(active);
 
   // Keep expanded while thinking is in progress
   useEffect(() => {
-    if (block.isThinking) {
+    if (active) {
       setIsExpanded(true);
       wasThinkingRef.current = true;
     } else if (wasThinkingRef.current) {
       wasThinkingRef.current = false;
       setIsExpanded(false);
     }
-  }, [block.isThinking]);
+  }, [active]);
 
   // Live timer while thinking is active
   useEffect(() => {
-    if (!block.isThinking) return;
+    if (!active) return;
     const start = block.startTime || Date.now();
     const interval = setInterval(() => {
       const elapsed = Math.max(1, Math.round((Date.now() - start) / 1000));
       setElapsedSeconds(elapsed);
     }, 1000);
     return () => clearInterval(interval);
-  }, [block.isThinking, block.startTime]);
+  }, [active, block.startTime]);
 
   // Auto-scroll thought content as new tokens stream in
   useEffect(() => {
-    if (isExpanded && block.isThinking && contentRef.current) {
+    if (isExpanded && active && contentRef.current) {
       contentRef.current.scrollTop = contentRef.current.scrollHeight;
     }
-  }, [block.text, isExpanded, block.isThinking]);
+  }, [block.text, isExpanded, active]);
 
   const handleCopy = (e) => {
     e.stopPropagation();
@@ -75,14 +77,15 @@ function ThinkingBlockImpl({ block, isStreaming = false }) {
         </span>
 
         <span className="font-normal">
-          {block.isThinking
+          {active
             ? `Thinking${timeLabel ? ` (${timeLabel})` : ""}...`
+            : interrupted ? "Thinking interrupted"
             : timeLabel
             ? `Thought for ${timeLabel}`
             : "Thinking process"}
         </span>
 
-        {block.isThinking && (
+        {active && (
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-neutral-400 animate-pulse" />
         )}
       </button>
@@ -95,12 +98,12 @@ function ThinkingBlockImpl({ block, isStreaming = false }) {
             className="max-h-56 overflow-y-auto custom-scrollbar pr-6 py-0.5 whitespace-pre-wrap break-words opacity-85"
           >
             {block.text || "Thinking..."}
-            {block.isThinking && (
+            {active && (
               <span className="inline-block w-1 h-3 bg-neutral-400 animate-pulse ml-0.5 align-middle" />
             )}
           </div>
 
-          {block.text && !block.isThinking && (
+          {block.text && !active && (
             <button
               onClick={handleCopy}
               className="absolute top-0 right-0 p-1 text-neutral-500 hover:text-neutral-300 opacity-0 group-hover/thought:opacity-100 transition"

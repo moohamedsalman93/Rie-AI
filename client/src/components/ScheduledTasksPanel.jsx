@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { CalendarClock, X } from 'lucide-react';
+import { CalendarClock, X } from './common/icons';
 import { listScheduledTasks, cancelScheduledTask } from '../services/chatApi';
 
 const INTENT_LABEL = {

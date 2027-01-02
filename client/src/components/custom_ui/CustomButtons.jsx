@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Copy, ExternalLink, ArrowRight, Sparkles } from 'lucide-react';
+import { Check, Copy, ExternalLink, ArrowRight, Sparkles } from '../common/icons';
 import { CustomUiIcon } from './CustomUiIcon';
 
 export function CustomButtons({ buttons = [], onSend, onAction, disabled = false, layout = 'auto' }) {

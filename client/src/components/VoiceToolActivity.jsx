@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleSlash, Loader2, Wrench, XCircle } from "lucide-react";
+import { Check, ChevronDown, CircleSlash, Loader2, Wrench, XCircle } from "./common/icons";
 import { getToolDisplayName } from "../constants/appConfig";
 
 const TOOL_STATES = {

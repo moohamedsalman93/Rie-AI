@@ -1,6 +1,6 @@
 import React, { useState, useMemo, memo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Check, HelpCircle, Send, SkipForward, PenLine, CheckCircle2, ChevronRight } from "lucide-react";
+import { Check, HelpCircle, Send, SkipForward, PenLine, CheckCircle2, ChevronRight } from "./common/icons";
 import { formatAnswersForAgent, formatSkipForAgent } from "../utils/questionNormalizer";
 
 function QuestionBlockImpl({ block, onAnswer, disabled = false }) {
@@ -215,7 +215,7 @@ function QuestionBlockImpl({ block, onAnswer, disabled = false }) {
                           }`}
                         >
                           {isMulti ? (
-                            isSelected ? <Check size={12} strokeWidth={3} /> : null
+                            isSelected ? <Check size={12} /> : null
                           ) : (
                             <span>{optIdx + 1}</span>
                           )}

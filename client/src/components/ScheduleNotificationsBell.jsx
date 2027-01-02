@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Bell } from "lucide-react";
+import { Bell, Check, Download } from "./common/icons";
 import { motion, AnimatePresence } from "framer-motion";
 
 function previewBody(text, max = 140) {
@@ -142,7 +142,7 @@ export function ScheduleNotificationsBell({
           appNotificationsCount === 0 ? (
             <div className="flex flex-col items-center justify-center text-center py-7 px-4">
               <div className="w-8 h-8 rounded-xl bg-neutral-800/40 border border-neutral-800/80 flex items-center justify-center text-neutral-500 mb-2">
-                <Bell className="w-4 h-4 stroke-[1.5]" />
+                <Bell className="w-4 h-4" />
               </div>
               <span className="text-xs font-medium text-neutral-300">All caught up</span>
               <span className="text-[10px] text-neutral-500 mt-0.5">No general notifications right now</span>
@@ -155,13 +155,9 @@ export function ScheduleNotificationsBell({
                     <div className="flex items-start gap-2.5 min-w-0">
                       <div className="w-7 h-7 bg-emerald-500/10 rounded-lg flex items-center justify-center shrink-0 border border-emerald-500/20 text-emerald-400 mt-0.5">
                         {updateDownloaded ? (
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                          </svg>
+                          <Check size={14} />
                         ) : (
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                          </svg>
+                          <Download size={14} />
                         )}
                       </div>
                       <div className="flex flex-col min-w-0">
@@ -227,7 +223,7 @@ export function ScheduleNotificationsBell({
           scheduleListCount === 0 ? (
             <div className="flex flex-col items-center justify-center text-center py-7 px-4">
               <div className="w-8 h-8 rounded-xl bg-neutral-800/40 border border-neutral-800/80 flex items-center justify-center text-neutral-500 mb-2">
-                <Bell className="w-4 h-4 stroke-[1.5]" />
+                <Bell className="w-4 h-4" />
               </div>
               <span className="text-xs font-medium text-neutral-300">No schedules completed</span>
               <span className="text-[10px] text-neutral-500 mt-0.5">Completed task reminders will appear here</span>
@@ -300,7 +296,7 @@ export function ScheduleNotificationsBell({
               : "Notifications"
         }
       >
-        <Bell className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+        <Bell className="h-3.5 w-3.5 shrink-0" />
         {totalUnreadCount > 0 && (
           <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-[10px] font-bold text-neutral-950 flex items-center justify-center tabular-nums shadow-sm">
             {totalUnreadCount > 99 ? "99+" : totalUnreadCount}

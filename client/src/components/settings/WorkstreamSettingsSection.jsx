@@ -21,7 +21,7 @@ import {
   Zap,
   FolderOpen,
   Download,
-} from 'lucide-react';
+} from '../common/icons';
 import {
   getWorkstreamConfig,
   updateWorkstreamConfig,

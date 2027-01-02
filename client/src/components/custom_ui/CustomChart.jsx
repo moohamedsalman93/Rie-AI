@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { BarChart3, LineChart, PieChart, Activity, TrendingUp, GitBranch } from 'lucide-react';
+import { BarChart3, LineChart, PieChart, Activity, TrendingUp, GitBranch } from '../common/icons';
 import { SvgBarChart } from './SvgBarChart';
 import { SvgLineChart } from './SvgLineChart';
 import { SvgPieChart } from './SvgPieChart';

@@ -1,6 +1,7 @@
+import { composerPlan } from "./TodoPlan";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, Bot, MessageSquare, ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { ArrowLeft, Bot, MessageSquare, ArrowDownLeft, ArrowUpRight } from "./common/icons";
 import { getSubchatInfo } from "../services/chatApi";
 import { ChatHeader } from "./ChatHeader";
 import { FloatingScheduleSheet } from "./FloatingScheduleSheet";
@@ -153,6 +154,7 @@ export function FloatingChatWindow({
     friendThreadMeta?.[String(activeThreadId)]?.friendId
   );
 
+  const pinnedPlan = composerPlan(messages, voiceControls);
   return (
     <motion.section
       key="chat"
@@ -355,6 +357,7 @@ export function FloatingChatWindow({
                 </div>
               )}
               <ChatMessages
+                pinnedPlan={pinnedPlan}
                 onOpenSubchat={(subchatId) => onSelectThread(subchatId)}
                 isVoiceActive={Boolean(voiceControls)}
                 messages={messages}
@@ -378,6 +381,7 @@ export function FloatingChatWindow({
           </div>
 
           <ChatInputArea
+            pinnedPlan={pinnedPlan}
             voiceControls={voiceControls}
             input={input}
             setInput={setInput}

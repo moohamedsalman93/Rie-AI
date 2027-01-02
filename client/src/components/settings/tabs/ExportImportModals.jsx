@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertTriangle, FileText } from 'lucide-react';
+import { AlertTriangle, FileText } from '../../common/icons';
 import { exportBackup, importBackup } from '../../../services/chatApi';
 
 export function ExportImportModals({

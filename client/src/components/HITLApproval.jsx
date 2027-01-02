@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
+import { Info, Check, Pencil, MessageSquare, X } from "./common/icons";
 
 const HOVER_DELAY_MS = 120;
 
@@ -161,21 +162,7 @@ export const HITLApproval = ({ hitl, onDecision }) => {
                         {formatToolName(action.name)}
                     </span>
                     <span className="flex shrink-0 text-amber-500/60 group-hover:text-amber-500/90 transition-colors">
-                        <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="10"
-                            height="10"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                        >
-                            <circle cx="12" cy="12" r="10"></circle>
-                            <line x1="12" y1="16" x2="12" y2="12"></line>
-                            <line x1="12" y1="8" x2="12.01" y2="8"></line>
-                        </svg>
+                        <Info size={10} />
                     </span>
                 </span>
 
@@ -185,9 +172,7 @@ export const HITLApproval = ({ hitl, onDecision }) => {
                         title="Approve"
                         className="p-1 rounded hover:bg-amber-500/20 text-amber-500 transition-colors"
                     >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="20 6 9 17 4 12" />
-                        </svg>
+                        <Check size={10} />
                     </button>
                     {config.allowed_decisions.includes("edit") && (
                         <button
@@ -198,10 +183,7 @@ export const HITLApproval = ({ hitl, onDecision }) => {
                             title="Edit"
                             className="p-1 rounded hover:bg-neutral-700 text-neutral-400 transition-colors"
                         >
-                            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-                                <path d="m15 5 4 4" />
-                            </svg>
+                            <Pencil size={10} />
                         </button>
                     )}
                     <button
@@ -212,19 +194,14 @@ export const HITLApproval = ({ hitl, onDecision }) => {
                         title="Chat"
                         className="p-1 rounded hover:bg-blue-500/20 text-blue-400 transition-colors"
                     >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                        </svg>
+                        <MessageSquare size={10} />
                     </button>
                     <button
                         onClick={handleReject}
                         title="Reject"
                         className="p-1 rounded hover:bg-red-500/20 text-red-500 transition-colors"
                     >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                            <line x1="18" y1="6" x2="6" y2="18" />
-                            <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
+                        <X size={10} />
                     </button>
                 </div>
             </div>

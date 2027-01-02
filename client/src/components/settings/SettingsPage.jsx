@@ -80,7 +80,7 @@ import {
   UserCheck,
   UserX,
   X,
-} from 'lucide-react';
+} from '../common/icons';
 import { enable, disable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { listen, emit } from '@tauri-apps/api/event';
 import { WINDOW_SIZES } from '../../constants/appConfig';
@@ -1436,7 +1436,7 @@ function SettingsPage({ onClose, initialTab, initialSubTab, onClearAllHistory })
                               )}
                               {isConfigured && (
                                 <span title="Configured" className="text-emerald-400 flex items-center justify-center shrink-0">
-                                  <Check size={16} strokeWidth={2.5} />
+                                  <Check size={16} />
                                 </span>
                               )}
                               <div className="text-neutral-400 hover:text-neutral-200 p-1 transition-colors">

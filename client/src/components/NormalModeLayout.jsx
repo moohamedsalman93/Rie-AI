@@ -1,3 +1,5 @@
+import { UserMessageText } from "./UserMessageText";
+import { TodoPlan, splitPlan, composerPlan } from "./TodoPlan";
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -26,7 +28,12 @@ import {
     FlaskConical,
     Paperclip,
     Network,
-} from 'lucide-react';
+    Terminal,
+    Maximize2,
+    Settings,
+    Minus,
+    X,
+} from './common/icons';
 import { getHistory, getBrowserStatus, getSwarmAgents, cancelLiveJob, cancelSubchat } from '../services/chatApi';
 import { ConfirmationModal } from './ConfirmationModal';
 import { MarkdownMessage } from './MarkdownMessage';
@@ -49,7 +56,8 @@ import { useChatStore } from '../stores/useChatStore';
 function renderMessageBlocks(blocks, tooltipPlacement, isStreaming, onAnswerQuestion, onCancelSubAgent, onSend, onOpenSubchat) {
     if (!blocks || blocks.length === 0) return null;
 
-    const elements = [];
+    const { plan, rest } = splitPlan(blocks);
+    const elements = plan?.length ? [<TodoPlan key="plan" items={plan} streaming={isStreaming} />] : [];
     let currentToolGroup = [];
 
     const flushToolGroup = () => {
@@ -66,7 +74,7 @@ function renderMessageBlocks(blocks, tooltipPlacement, isStreaming, onAnswerQues
         }
     };
 
-    blocks.forEach((block, idx) => {
+    rest.forEach((block, idx) => {
         if (block.type === 'tool') {
             currentToolGroup.push(block);
         } else if (block.type === 'voice_tool') {
@@ -303,6 +311,7 @@ export function NormalModeLayout({
     const [isBrowserBinaryAvailable, setIsBrowserBinaryAvailable] = useState(false);
     const attachmentBtnRef = useRef(null);
 
+    const pinnedPlan = composerPlan(messages, voiceControls);
     const botReplyCount = messages.filter(
         (msg) => msg.from === 'bot' && ((msg.blocks && msg.blocks.length > 0) || (msg.text && msg.text.trim()))
     ).length;
@@ -734,10 +743,7 @@ export function NormalModeLayout({
                         className={`p-2 rounded-lg transition-colors ${isTerminalOpen ? 'bg-neutral-700 text-white' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'}`}
                         title="Terminal"
                     >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="4 17 10 11 4 5"></polyline>
-                            <line x1="12" y1="19" x2="20" y2="19"></line>
-                        </svg>
+                        <Terminal size={16} />
                     </button>
                     {(() => {
                         const isBrowserDisabled = browserEngine !== "camoufox" || !isBrowserBinaryAvailable;
@@ -776,8 +782,8 @@ export function NormalModeLayout({
                             }`}
                         title={
                             runningSwarmCount > 0
-                                ? `Swarm (${runningSwarmCount} background subagent${runningSwarmCount === 1 ? '' : 's'} running)`
-                                : "Swarm (Background Subagents)"
+                                ? `Agents (${runningSwarmCount} agent${runningSwarmCount === 1 ? '' : 's'} running)`
+                                : "Agents"
                         }
                     >
                         <Network size={16} />
@@ -793,11 +799,7 @@ export function NormalModeLayout({
                         className="p-2 rounded-lg text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 transition-colors"
                         title="Switch to Floating Mode"
                     >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M21 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" />
-                            <path d="M15 13l5 5" />
-                            <path d="M20 13v5h-5" />
-                        </svg>
+                        <Maximize2 size={16} />
                     </button>
                     <button
                         onClick={onOpenSettings}
@@ -805,10 +807,7 @@ export function NormalModeLayout({
                         className="p-2 rounded-lg text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 transition-colors"
                         title="Settings"
                     >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.47a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
-                            <circle cx="12" cy="12" r="3"></circle>
-                        </svg>
+                        <Settings size={16} />
                     </button>
 
                     <div className="h-4 w-[2px] bg-neutral-800 mx-1" />
@@ -840,9 +839,7 @@ export function NormalModeLayout({
                         className="p-2 rounded-lg text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 transition-colors"
                         title="Minimize"
                     >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <line x1="5" y1="12" x2="19" y2="12" />
-                        </svg>
+                        <Minus size={14} />
                     </button>
                     <button
                         onClick={() => setShowExitConfirm(true)}
@@ -850,10 +847,7 @@ export function NormalModeLayout({
                         className="p-2 rounded-lg text-neutral-400 hover:bg-red-500/20 hover:text-red-400 transition-colors"
                         title="Close"
                     >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <line x1="18" y1="6" x2="6" y2="18" />
-                            <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
+                        <X size={14} />
                     </button>
                 </div>
             </header>
@@ -1035,26 +1029,12 @@ export function NormalModeLayout({
                                                             {m.url_previews?.length > 0 && (
                                                                 <LinkPreview previews={m.url_previews} />
                                                             )}
-                                                            {m.clipboard && (
-                                                                <div className="mb-2 rounded-lg bg-emerald-500/5 border border-emerald-500/10 p-2.5">
-                                                                    <div className="flex items-center gap-2 mb-1.5 opacity-80">
-                                                                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-emerald-400">
-                                                                            <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
-                                                                            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                                                                        </svg>
-                                                                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Clipboard Content</span>
-                                                                    </div>
-                                                                    <p className="text-[11px] text-neutral-300 line-clamp-4 leading-relaxed font-mono italic">
-                                                                        {m.clipboard}
-                                                                    </p>
-                                                                </div>
-                                                            )}
                                                             {m.from === 'bot' ? (
                                                                 <div className="flex flex-col gap-2">
                                                                     {renderMessageBlocks(
-                                                                        m.blocks || [{ type: 'text', text: m.text }],
+                                                                        pinnedPlan?.message === m ? pinnedPlan.rest : m.blocks || [{ type: 'text', text: m.text }],
                                                                         toolTooltipPlacement,
-                                                                        Boolean(m.isPartial) || m.id === streamingBotMessageId,
+                                                                        isLoading && m.id === streamingBotMessageId,
                                                                         onAnswerQuestion || ((_id, text) => onSend(text)),
                                                                         onCancelSubAgent,
                                                                         onSend,
@@ -1062,7 +1042,7 @@ export function NormalModeLayout({
                                                                     )}
                                                                 </div>
                                                             ) : (
-                                                                m.text
+                                                                <UserMessageText text={m.text} clipboard={m.clipboard} />
                                                             )}
                                                         </div>
                                                     </div>
@@ -1104,7 +1084,7 @@ export function NormalModeLayout({
                                         />
                                     )}
 
-                                    <div className={`${voiceControls ? "h-2" : "h-28"} w-2`}>
+                                    <div className={`${voiceControls || pinnedPlan ? "h-2" : "h-28"} w-2`}>
 
                                     </div>
                                 </div>
@@ -1257,13 +1237,16 @@ export function NormalModeLayout({
                                     }
                                 }
                             }}
-                            className={`py-3 absolute bottom-0 left-0 w-full z-10 transition-all ${chatPanelWidthPx < 420 ? "px-2" : chatPanelWidthPx < 580 ? "px-3" : chatPanelWidthPx < 760 ? "px-4" : !isSidebarCollapsed ? "px-6" : "px-10 xl:px-16"}`}
+                            className={`${pinnedPlan ? "relative shrink-0 pb-3" : "py-3 absolute bottom-0 left-0"} w-full z-10 transition-all ${chatPanelWidthPx < 420 ? "px-2" : chatPanelWidthPx < 580 ? "px-3" : chatPanelWidthPx < 760 ? "px-4" : !isSidebarCollapsed ? "px-6" : "px-10 xl:px-16"}`}
                         >
                             <div className="w-full max-w-xl xl:max-w-3xl mx-auto">
                                 <div className={`w-full rounded-2xl bg-neutral-900 border ${activeFriendMeta?.isFriendChat
                                     ? "border-emerald-500/40 focus-within:border-emerald-400 focus-within:ring-1 focus-within:ring-emerald-500/20 shadow-emerald-950/20"
                                     : "border-neutral-800/90 focus-within:border-neutral-700/80"
                                     } shadow-2xl px-3.5 py-1.5 flex flex-col gap-2.5 transition-all`}>
+                                    {pinnedPlan && (
+                                        <TodoPlan key={pinnedPlan.message.id} items={pinnedPlan.items} streaming={isLoading} attached />
+                                    )}
                                     {/* Inline Attachments (if any attached) */}
                                     {(attachedImage || isScreenAttached || projectRoot || attachedClipboardText || (attachedKnowledge && attachedKnowledge.length > 0) || attachedFiles.length > 0) && (
                                         <div className="flex items-center gap-2 flex-wrap px-1">
@@ -1284,9 +1267,7 @@ export function NormalModeLayout({
                                                 )}
                                                 {projectRoot && (
                                                     <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="flex items-center gap-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-[11px] text-amber-400 max-w-[160px] truncate shrink-0">
-                                                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-amber-400">
-                                                            <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-                                                        </svg>
+                                                        <Folder size={12} className="shrink-0 text-amber-400" />
                                                         <span className="truncate">@{projectRootChip}</span>
                                                         <button onClick={() => { setProjectRoot(null); setProjectRootChip(null); }} className="text-amber-400/60 hover:text-amber-400 ml-0.5">×</button>
                                                     </motion.div>
@@ -1459,14 +1440,14 @@ export function NormalModeLayout({
                                                                 }`}
                                                             title="Send message (Enter)"
                                                         >
-                                                            <ArrowUp size={15} strokeWidth={2.5} />
+                                                            <ArrowUp size={15} />
                                                         </motion.button>
                                                     ) : activeFriendMeta?.isFriendChat ? (
                                                         <div
                                                             className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-neutral-500 bg-neutral-800/40 opacity-50 cursor-not-allowed select-none"
                                                             title="Type a message to send"
                                                         >
-                                                            <ArrowUp size={15} strokeWidth={2} />
+                                                            <ArrowUp size={15} />
                                                         </div>
                                                     ) : (
                                                         <motion.button
@@ -1532,20 +1513,13 @@ export function NormalModeLayout({
                                             className="p-1 rounded text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300 transition-colors"
                                             title="Clear Terminal"
                                         >
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                                <path d="M3 6h18"></path>
-                                                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                                                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                                            </svg>
+                                            <Trash2 size={12} />
                                         </button>
                                         <button
                                             onClick={onToggleTerminal}
                                             className="p-1 rounded text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300 font-mono"
                                         >
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                                <line x1="18" y1="6" x2="6" y2="18"></line>
-                                                <line x1="6" y1="6" x2="18" y2="18"></line>
-                                            </svg>
+                                            <X size={12} />
                                         </button>
                                     </div>
                                 </div>
@@ -1629,7 +1603,7 @@ export function NormalModeLayout({
                         <div
                             onMouseDown={handleStartSwarmResize}
                             className="w-1.5 hover:w-2 bg-neutral-800/80 hover:bg-emerald-500/80 cursor-col-resize h-full shrink-0 transition-colors z-30 flex items-center justify-center group"
-                            title="Drag to resize swarm panel"
+                            title="Drag to resize agents panel"
                         >
                             <div className="h-8 w-0.5 bg-neutral-600 group-hover:bg-emerald-200 rounded-full" />
                         </div>

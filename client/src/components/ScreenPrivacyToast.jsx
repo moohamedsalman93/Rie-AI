@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ShieldCheck, ShieldAlert, ShieldOff } from "lucide-react";
+import { ShieldCheck, ShieldAlert, ShieldOff } from "./common/icons";
 
 export function ScreenPrivacyToast({ toast, windowMode, isOpen, onDismiss }) {
   useEffect(() => {

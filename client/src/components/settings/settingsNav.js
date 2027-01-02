@@ -7,7 +7,7 @@ import {
   Activity,
   Workflow,
   BarChart3,
-} from 'lucide-react';
+} from '../common/icons';
 
 /** @typedef {'assistant'|'capabilities'|'voice'|'memory'|'privacy'|'diagnostics'|'usage'|'advanced'} SettingsTabId */
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { RefreshCw, Plus, Shield, Wrench, ChevronDown, Pencil, Trash2 } from 'lucide-react';
+import { RefreshCw, Plus, Shield, Wrench, ChevronDown, Pencil, Trash2 } from '../common/icons';
 import { getMcpStatus } from '../../services/chatApi';
 import { ConfirmationModal } from '../ConfirmationModal';
 

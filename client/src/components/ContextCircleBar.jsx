@@ -207,7 +207,7 @@ export function ContextCircleBar({
 
             {/* Footer Summary */}
             <div className="pt-2 mt-2 border-t border-neutral-800/80 flex items-center justify-between text-[11px] text-neutral-400">
-              <span>Total Usage</span>
+              <span>Estimated usage</span>
               <span className="font-mono text-neutral-300 font-medium">
                 {totalTokens.toLocaleString()} <span className="text-neutral-500 font-normal">/ {formatCompact(maxContextTokens)}</span>
               </span>

@@ -15,7 +15,7 @@ import {
   Layers,
   ShieldCheck,
   Lock,
-} from "lucide-react";
+} from "./common/icons";
 import {
   getMcpStatus,
   getSettings,

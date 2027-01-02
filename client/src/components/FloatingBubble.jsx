@@ -1,6 +1,7 @@
+import { isDesktopCall, useBubbleFollow } from "../hooks/useBubbleFollow";
 import { useEffect } from "react";
 import { motion } from "framer-motion";
-import { ShieldCheck, ShieldAlert, ShieldOff } from "lucide-react";
+import { ShieldCheck, ShieldAlert, ShieldOff } from "./common/icons";
 import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
 import logo from "../assets/logo.png";
 
@@ -127,6 +128,7 @@ function BubbleVoiceBars({
 export function FloatingBubble({
   privacyToast,
   currentTool,
+  desktopCall,
   retryStatus = null,
   isLoading,
   isLiveVoiceActive,
@@ -138,10 +140,16 @@ export function FloatingBubble({
   hasPendingAction,
   isSnapping,
   onMouseDown,
+  onStop,
   getToolDisplayName,
   bubbleRef,
   settings = {},
 }) {
+  const following = useBubbleFollow(
+    desktopCall || isDesktopCall({ name: liveVoiceActiveTool?.name || liveVoiceActiveTool }),
+    Boolean(isLoading || currentTool),
+    suspendWindowResize
+  );
   const showLabel = settings.bubble_show_label !== false && settings.bubble_show_label !== "false";
   const bubbleSize = settings.bubble_size || "medium"; // 'small' | 'medium' | 'large'
   const transparentBg = settings.bubble_transparent_bg === true || settings.bubble_transparent_bg === "true";
@@ -194,7 +202,7 @@ export function FloatingBubble({
           const screenLeft = window.screen.availLeft || 0;
           const isRightSide = curX > screenLeft + screenWidth / 2;
 
-          if (isRightSide && !isFromWindow) {
+          if (!following.current && isRightSide && !isFromWindow) {
             let newX = curX + (curW - targetWidth);
             const maxAllowedX = screenLeft + screenWidth - targetWidth;
             newX = Math.max(screenLeft, Math.min(newX, maxAllowedX));
@@ -251,7 +259,7 @@ export function FloatingBubble({
     : "bg-neutral-900/95 backdrop-blur-md hover:bg-neutral-800 border-neutral-700/60 shadow-none text-neutral-100";
 
   return (
-    <motion.button
+    <motion.div
       key="bubble"
       initial={{ opacity: 0, scale: 0.6 }}
       animate={
@@ -304,7 +312,7 @@ export function FloatingBubble({
               transition={{ duration: 0.22, ease: "easeOut" }}
       onMouseDown={onMouseDown}
       ref={bubbleRef}
-      className={`pointer-events-auto flex items-center justify-center gap-2 rounded-full border transition-all select-none ${sizeClasses} ${bgClasses} ${
+      className={`pointer-events-auto cursor-pointer flex items-center justify-center gap-2 rounded-full border transition-all select-none ${sizeClasses} ${bgClasses} ${
         isSnapping ? "pointer-events-none opacity-80" : ""
       }`}
     >
@@ -375,6 +383,22 @@ export function FloatingBubble({
           ) : null}
         </span>
       )}
-    </motion.button>
+      {(isLoading || currentTool) && onStop && (
+        <button
+          type="button"
+          aria-label="Stop current request"
+          title="Stop current request"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-400 hover:bg-red-500/30 focus-visible:ring-2 focus-visible:ring-red-400"
+          onPointerDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onStop();
+          }}
+        >
+          <span className="h-2.5 w-2.5 rounded-sm bg-current" />
+        </button>
+      )}
+    </motion.div>
   );
 }

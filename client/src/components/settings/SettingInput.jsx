@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pencil } from 'lucide-react';
+import { Pencil } from '../common/icons';
 import { getSettings } from '../../services/chatApi';
 import InfoTooltip from './InfoTooltip';
 

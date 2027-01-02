@@ -285,9 +285,9 @@ from app.tools import (
 )
 import sys
 if sys.platform == "win32":
-    from app.windows_tools import WINDOWS_TOOLS
+    from app.windows_tools import WINDOWS_TOOLS, ACTIONS, watch_cursor
 else:
-    WINDOWS_TOOLS = []
+    WINDOWS_TOOLS = {}
 from app.mcp_client import mcp_manager
 from app.plugin_manager import plugin_manager
 from app.memory import memory_store
@@ -303,10 +303,10 @@ from app.browser import LANGGRAPH_BROWSER_TOOLS, browser_service, InteractionMod
 from app.runtime_context import set_agent_context, reset_agent_context
 from app.knowledge import read_knowledge_asset
 from app.trajectory import trajectory_store, TaskEvent
-from app.error_classifier import classify_tool_error, ErrorCategory
+from app.error_classifier import classify_tool_error, ErrorCategory, failure_detail
 from app.hitl import hitl_manager, ActionRiskLevel
 from app.capability_resolver import capability_resolver, capability_catalog, CapabilitySource
-from app.batched_executor import execute_batched_plan, batched_tool_registry
+from app.batched_executor import build_batch_tool
 
 
 
@@ -1637,6 +1637,8 @@ class ToolNeedMiddleware(AgentMiddleware):
         - True if in active ReAct loop or if any tool/external capability might be needed.
         - False ONLY if highly confident it is pure casual chat.
         """
+        if re.search(r"\b(?:to[ -]?dos?|checklist|write_todos)\b", query or "", re.I):
+            return True
         if cls._has_active_tool_history(messages):
             return True
 
@@ -1705,7 +1707,7 @@ class ToolNeedMiddleware(AgentMiddleware):
         "jira": ("jira_",),
         "skills": ("load_skill",),
     }
-    ALWAYS_AVAILABLE_TOOLS: set[str] = {"save_memory", "load_skill"}
+    ALWAYS_AVAILABLE_TOOLS: set[str] = {"save_memory", "load_skill", "write_todos"}
 
     @classmethod
     def _classify_domains(cls, query: str, invoked_tool_names: set[str]) -> set[str]:
@@ -1861,6 +1863,11 @@ class ContextProjectionMiddleware(AgentMiddleware):
         if not messages:
             return messages
 
+        # Keep the most recent screen available across intervening clicks and typing.
+        latest_screen = next((i for i in range(len(messages)-1, -1, -1)
+                              if isinstance(messages[i], ToolMessage)
+                              and messages[i].name == "get_desktop_state"), -1)
+
         # Find the index of the latest ToolMessage
         latest_tool_idx = -1
         for idx in range(len(messages) - 1, -1, -1):
@@ -1879,6 +1886,15 @@ class ContextProjectionMiddleware(AgentMiddleware):
             if is_tool and idx != latest_tool_idx:
                 tool_name = getattr(msg, "name", "") or ""
                 raw_content = getattr(msg, "content", "")
+                if tool_name == "get_desktop_state" and idx < latest_screen and isinstance(raw_content, list):
+                    text = "\n".join(
+                        block if isinstance(block, str) else block.get("text", "")
+                        for block in raw_content
+                        if isinstance(block, str) or isinstance(block, dict) and block.get("type") == "text"
+                    )
+                    summary = cls._compact_tool_content(tool_name, text)
+                    projected.append(msg.model_copy(update={"content": summary or "[Previous desktop snapshot]"}))
+                    continue
                 if isinstance(raw_content, str) and len(raw_content) > cls.MAX_HISTORICAL_TOOL_RESULT_CHARS:
                     compacted_content = cls._compact_tool_content(tool_name, raw_content)
                     try:
@@ -2007,26 +2023,43 @@ class PromptCompositionDiagnosticMiddleware(AgentMiddleware):
         # 2. Messages breakdown
         messages = getattr(request, "messages", []) or []
         tool_results_list = []
+        image_count = 0
         for msg in messages:
             role = getattr(msg, "type", "") or getattr(msg, "role", "")
             content = getattr(msg, "content", "")
-            msg_text = content if isinstance(content, str) else str(content)
+            # Native image blocks are not tokenized as their Base64 transport text.
+            # Use a rough per-image allowance until provider usage is available.
+            image_tokens = 0
+            if isinstance(content, list):
+                parts = []
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") in ("image_url", "image", "input_image"):
+                        image_count += 1
+                        image_tokens += 1024
+                    elif isinstance(block, dict) and block.get("type") == "text":
+                        parts.append(block.get("text", ""))
+                    else:
+                        parts.append(str(block))
+                msg_text = "\n".join(parts)
+            else:
+                msg_text = content if isinstance(content, str) else str(content)
+            content_tokens = cls._count_tokens(msg_text) + image_tokens
             tool_calls = getattr(msg, "tool_calls", None) or []
             tc_text = json.dumps(tool_calls) if tool_calls else ""
 
             if role == "system":
-                runtime_ctx_tok += cls._count_tokens(msg_text)
+                runtime_ctx_tok += content_tokens
             elif role in ("human", "user"):
-                user_msg_tok += cls._count_tokens(msg_text)
+                user_msg_tok += content_tokens
             elif role in ("ai", "assistant"):
-                ai_msg_tok += cls._count_tokens(msg_text) + (cls._count_tokens(tc_text) if tc_text else 0)
+                ai_msg_tok += content_tokens + (cls._count_tokens(tc_text) if tc_text else 0)
             elif role in ("tool", "tool_result", "function"):
-                tok = cls._count_tokens(msg_text)
+                tok = content_tokens
                 tool_res_tok += tok
                 tool_name = getattr(msg, "name", "tool")
                 tool_results_list.append((tool_name, tok))
             else:
-                user_msg_tok += cls._count_tokens(msg_text)
+                user_msg_tok += content_tokens
 
         # 3. Tool schemas breakdown
         tools = getattr(request, "tools", []) or []
@@ -2075,6 +2108,7 @@ class PromptCompositionDiagnosticMiddleware(AgentMiddleware):
 
         return {
             "turn_number": turn_number,
+            "estimated_image_tokens": image_count * 1024,
             "tool_tokens": tool_tok,
             "system_tokens": system_tok,
             "message_tokens": msg_tok,
@@ -2176,6 +2210,7 @@ class SkillMiddleware(AgentMiddleware):
     into the system prompt, eliminating the costly 'load_skill' LLM round trip while
     maintaining load_skill as a fallback.
     """
+    required_skill = None
     tools = [load_skill]
 
     @staticmethod
@@ -2199,8 +2234,20 @@ class SkillMiddleware(AgentMiddleware):
         """Heuristic to determine if a skill should be pre-injected based on user query."""
         if not query:
             return False
-        q = query.lower()
-        lower_name = skill_name.lower()
+        q = " ".join(query.lower().split())
+        lower_name = skill_name.lower().strip()
+
+        def mentions(term: str) -> bool:
+            return bool(term and re.search(r"(?<!\w)" + re.escape(term.strip()) + r"(?!\w)", q))
+
+        if lower_name == "computer use guide" and re.search(
+            r"\b(?:notepad|note pad|app_control|keyboard_type|mouse_click|get_desktop_state|"
+            r"move_mouse|drag_mouse|scroll_mouse|press_keys|computer use|"
+            r"(?:move|drag|resize|minimize|maximize|restore|switch|focus)\b.{0,48}\bwindow|"
+            r"(?:open|launch|switch to) (?:the )?(?:calculator|paint|file explorer|wordpad)|"
+            r"click (?:on|the)|press (?:ctrl|alt|shift|enter|escape))\b", q
+        ):
+            return True
         lower_desc = skill_desc.lower() if skill_desc else ""
 
         # Skill-specific keyword triggers
@@ -2232,17 +2279,17 @@ class SkillMiddleware(AgentMiddleware):
         # 1. Check explicit trigger keywords
         for key, triggers in SKILL_TRIGGERS.items():
             if key in lower_name:
-                if any(tr in q for tr in triggers):
+                if any(mentions(tr) for tr in triggers):
                     return True
 
         # 2. Check if skill name itself appears in query
-        if lower_name in q:
+        if mentions(lower_name):
             return True
 
         # 3. Description keyword check for high-value system action objects
         HIGH_VALUE_OBJECTS = ("wallpaper", "wifi", "wi-fi", "powershell", "registry", "scheduled task", "ip address")
         for hvo in HIGH_VALUE_OBJECTS:
-            if hvo in q and hvo in lower_desc:
+            if mentions(hvo) and hvo in lower_desc:
                 return True
 
         return False
@@ -2281,35 +2328,32 @@ class SkillMiddleware(AgentMiddleware):
 
             # Collect active/available database skills:
             db_skills = list_skills()
+            attached_ids = set(skill_ids_from_config or ())
+            if thread_id and db_skills:
+                from app.database import list_thread_skills
+                try:
+                    attached_ids.update(row["id"] for row in list_thread_skills(thread_id))
+                except Exception:
+                    _logger.debug("Thread skills unavailable", exc_info=True)
             seen_skill_names: set[str] = set()
             for row in db_skills:
                 name = row.get("name", "Skill")
                 lower_name = name.lower()
 
+                is_attached = row.get("id") in attached_ids
+                named = bool(lower_name and re.search(
+                    r"(?<!\w)" + re.escape(lower_name) + r"(?!\w)", query_text, re.I
+                ))
+                explicit = is_attached or lower_name == self.required_skill or named
+
                 # If Camoufox browser tools are not present, filter out CamoFox and Job Application skills
-                if not has_camofox_tools and ("camofox" in lower_name or "camoufox" in lower_name or "job application" in lower_name):
+                if not explicit and not has_camofox_tools and ("camofox" in lower_name or "camoufox" in lower_name or "job application" in lower_name):
                     continue
 
                 # If native Gmail tools are present and query is about email, omit CamoFox/browser skills to avoid confusion
-                if has_native_gmail_tools and ("email" in query_text.lower() or "mail" in query_text.lower()):
+                if not explicit and has_native_gmail_tools and re.search(r"\b(?:email|mail|gmail)\b", query_text, re.I):
                     if "camofox" in lower_name or "computer use" in lower_name:
                         continue
-
-                # Check if attached to this thread or config
-                is_attached = row.get("id") in skill_ids_from_config
-                if not is_attached and thread_id:
-                    from app.database import get_db_path
-                    import sqlite3
-                    try:
-                        db_path = get_db_path()
-                        conn = sqlite3.connect(db_path)
-                        cursor = conn.cursor()
-                        cursor.execute("SELECT COUNT(*) FROM thread_skills WHERE thread_id = ? AND skill_id = ?", (thread_id, row.get("id")))
-                        if cursor.fetchone()[0] > 0:
-                            is_attached = True
-                        conn.close()
-                    except Exception:
-                        pass
 
                 is_globally_enabled = bool(row.get("enabled", 1))
                 if not is_globally_enabled and not is_attached:
@@ -2320,9 +2364,16 @@ class SkillMiddleware(AgentMiddleware):
                 seen_skill_names.add(lower_name)
 
                 # Determine whether to PRELOAD full content or list as AVAILABLE
-                should_preload = is_attached or self._matches_skill_query(name, desc, query_text)
+                should_preload = explicit or self._matches_skill_query(name, desc, query_text)
 
                 if should_preload and content:
+                    if lower_name == "computer use guide":
+                        content += (
+                            "\nDesktop targeting: read get_desktop_state JSON using element_columns. "
+                            "Prefer element_id from the latest snapshot for mouse_click, keyboard_type, "
+                            "move_mouse, drag_mouse and scroll_mouse. Do not mix IDs and coordinates. "
+                            "Refresh state on a stale target. Coordinates are native pixels."
+                        )
                     preloaded_sections.append(f"### Skill: {name}\n{content}")
                 else:
                     available_list.append(f"- **{name}**: {desc}")
@@ -2406,6 +2457,14 @@ class SkillMiddleware(AgentMiddleware):
     ) -> ModelResponse:
         modified_request = self._apply_skills_to_request(request)
         return await handler(modified_request)
+
+
+class SubagentSkillMiddleware(SkillMiddleware):
+    # Subagents already receive load_skill through their resolved tool list.
+    tools = []
+
+    def __init__(self, name: str):
+        self.required_skill = "computer use guide" if name == "desktop_controller" else None
 
 
 class MemoryRetrievalMiddleware(AgentMiddleware):
@@ -2630,6 +2689,11 @@ class TaskExecutionAccountingMiddleware(AgentMiddleware):
             thread_id = config["configurable"].get("thread_id", "default_thread")
 
         ctx = self.get_or_create_context(thread_id)
+        if ctx.step_number > ctx.max_steps:
+            # A provider or a downstream middleware may request more tools on the final call.
+            return ModelResponse(result=[AIMessage(
+                content="I reached the step limit and stopped. Any remaining steps are unverified."
+            )])
         step_num = ctx.step_number + 1
         ctx.step_number = step_num
 
@@ -2681,6 +2745,10 @@ class TaskExecutionAccountingMiddleware(AgentMiddleware):
 
             t0 = time.time()
             resp = await handler(override_req)
+            if any(isinstance(msg, AIMessage) and msg.tool_calls for msg in resp.result):
+                resp = ModelResponse(result=[AIMessage(
+                    content="I reached the step limit and stopped before running more tools. Any remaining steps are unverified."
+                )])
             dur = time.time() - t0
             ctx.completed_at = datetime.now(timezone.utc).isoformat()
             
@@ -2699,10 +2767,25 @@ class TaskExecutionAccountingMiddleware(AgentMiddleware):
 
         # Normal execution turn
         t0 = time.time()
-        resp = await handler(request)
+        messages = getattr(request, "messages", None) or []
+        desktop_turn = False
+        if sys.platform == "win32":
+            for message in reversed(messages):
+                if not isinstance(message, ToolMessage):
+                    break
+                if message.name in ACTIONS:
+                    desktop_turn = True
+                    break
+        if desktop_turn:
+            with watch_cursor.activity("Thinking"):
+                resp = await handler(request)
+        else:
+            resp = await handler(request)
         dur = time.time() - t0
 
         ai_msg = getattr(resp, "result", getattr(resp, "message", resp))
+        if isinstance(ai_msg, list):
+            ai_msg = next((msg for msg in reversed(ai_msg) if isinstance(msg, AIMessage)), None)
         tool_calls = getattr(ai_msg, "tool_calls", []) or []
         
         # Record model.completed
@@ -2817,7 +2900,12 @@ class TaskExecutionAccountingMiddleware(AgentMiddleware):
         while True:
             t0 = time.time()
             try:
-                result = await handler(request)
+                if sys.platform == "win32" and (tool_name in ACTIONS or tool_name == "execute_batched_plan"):
+                    from app.integrations.windows_mcp.input_gate import gate
+                    with gate.request():
+                        result = await handler(request)
+                else:
+                    result = await handler(request)
                 dur = time.time() - t0
                 if isinstance(result, list):
                     extracted = [getattr(r, "content", r) for r in result]
@@ -2826,7 +2914,8 @@ class TaskExecutionAccountingMiddleware(AgentMiddleware):
                     result_content = getattr(result, "content", result)
 
                 # Check if tool returned transient error output
-                classification = classify_tool_error(tool_name, output=result_content)
+                detail = failure_detail(result_content)
+                classification = classify_tool_error(tool_name, error=detail or None)
                 if classification.category == ErrorCategory.TRANSIENT and classification.retry_recommended and retries < max_retries:
                     retries += 1
                     trajectory_store.record_event(TaskEvent(
@@ -2844,19 +2933,19 @@ class TaskExecutionAccountingMiddleware(AgentMiddleware):
                     await asyncio.sleep(classification.backoff_seconds * retries)
                     continue
 
-                # Record tool.completed
+                status = "error" if detail else "ok"
                 trajectory_store.record_event(TaskEvent(
                     task_id=ctx.task_id,
                     thread_id=thread_id,
-                    event_type="tool.completed",
+                    event_type="tool.failed" if detail else "tool.completed",
                     step_number=ctx.step_number,
                     tool_name=tool_name,
                     tool_args=tool_args,
                     tool_result=result_content,
                     duration=dur,
-                    status="ok"
+                    status=status
                 ))
-                print(f"[Telemetry] tool={tool_name} tool_dur={dur:.2f}s status=ok")
+                print(f"[Telemetry] tool={tool_name} tool_dur={dur:.2f}s status={status}")
                 return result
 
             except Exception as e:
@@ -3858,7 +3947,7 @@ class AgentManager:
             if "get_system_status" in all_tools_map and all_tools_map["get_system_status"] not in resolved_tools:
                 resolved_tools.append(all_tools_map["get_system_status"])
 
-            subagent_middleware = []
+            subagent_middleware = [SubagentSkillMiddleware(name)]
             if name == "coding_specialist":
                 subagent_middleware.append(FilesystemMiddleware(backend=self.dynamic_backend))
                 if "run_terminal_command" in all_tools_map and all_tools_map["run_terminal_command"] not in resolved_tools:
@@ -4040,7 +4129,16 @@ class AgentManager:
             + ambient_system_snapshot
         )
 
-        system_prompt = final_system_prompt
+        system_prompt = final_system_prompt + (
+            "\n\n## Task tracking\n"
+            "Use write_todos before starting work when the user requests a checklist, "
+            "asks for multiple deliverables, or the task requires three or more distinct steps. "
+            "Skip it for simple requests or when the user asks to skip planning. "
+            "Keep one concise list for this request. Mark the first step in_progress, "
+            "then replace the list as each step finishes, keeping completed steps. "
+            "Only mark verified work completed. Leave blocked work pending and explain why. "
+            "Call write_todos only once per turn, separately from execution tools."
+        )
 
         primary_llm = self._create_llm_by_provider(provider, speed_mode=effective_speed_mode)
         
@@ -4092,9 +4190,8 @@ class AgentManager:
                 all_tools_map[tool_name] = tool
 
         # Register Programmatic Batched Execution Tool
-        all_tools_map["execute_batched_plan"] = execute_batched_plan
-        batched_tool_registry.clear()
-        batched_tool_registry.update(all_tools_map)
+        batch_tools = {}
+        all_tools_map["execute_batched_plan"] = build_batch_tool(batch_tools)
 
         # Populate Dynamic Capability Resolver
         try:
@@ -4256,6 +4353,12 @@ class AgentManager:
                 tools_to_use.append(core_t)
                 existing_tool_names.add(getattr(core_t, "name", getattr(core_t, "__name__", str(core_t))))
 
+        # Bind only this agent's selected tools and prevent nested batches.
+        for selected in tools_to_use:
+            name = getattr(selected, "name", None) or getattr(selected, "__name__", None)
+            if name and name != "execute_batched_plan":
+                batch_tools[name] = selected
+
         print(
             "DEBUG: Initializing agent with orchestration_mode=%s and tools=%s"
             % (
@@ -4276,17 +4379,10 @@ class AgentManager:
                 TaskExecutionAccountingMiddleware(),
             ]
             
-            # Only add TodoListMiddleware in thinking mode (skip for flash)
-            if effective_speed_mode != "flash":
-                middleware_stack.append(
-                    TodoListMiddleware(
-                        system_prompt="Use the write_todos tool to plan your tasks. Group independent tasks so relevant tools can be executed in parallel."
-                    )
-                )
-                print(f"DEBUG: Thinking mode - TodoListMiddleware enabled")
-            else:
-                print(f"DEBUG: Flash mode - TodoListMiddleware skipped")
-            
+            # Coding mode uses the built-in Deep Agent todo middleware.
+            if not is_coding_mode:
+                middleware_stack.append(TodoListMiddleware())
+
             # SubAgentMiddleware in agent mode (enables task tool in both solo and team modes)
             if effective_chat_mode != "chat":
                 if orchestration_mode == "team":

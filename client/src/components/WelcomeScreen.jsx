@@ -25,7 +25,7 @@ import {
   Network,
   Users,
   Globe,
-} from "lucide-react";
+} from "./common/icons";
 import logo from "../assets/logo.png";
 import { BetaLabel } from "./BetaLabel";
 
@@ -214,7 +214,7 @@ export function WelcomeScreen({ onGetStarted, onMouseDown, onMinimize, onClose }
                   : "border-neutral-600 bg-neutral-950"
               }`}
             >
-              {hasAgreed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+              {hasAgreed && <Check className="w-3.5 h-3.5" />}
             </div>
             <input
               type="checkbox"

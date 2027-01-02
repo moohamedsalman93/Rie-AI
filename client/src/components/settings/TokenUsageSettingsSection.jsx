@@ -15,7 +15,7 @@ import {
   ChevronDown,
   ChevronUp,
   Check,
-} from "lucide-react";
+} from "../common/icons";
 import {
   getTokenUsageSummary,
   getDailyTokenUsage,

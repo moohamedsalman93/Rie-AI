@@ -1,3 +1,4 @@
+import { clipboardTitle } from "./UserMessageText";
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -19,7 +20,7 @@ import {
     ArrowUpRight,
     Pencil,
     Check,
-} from 'lucide-react';
+} from './common/icons';
 import { getHistory, listScheduledTasks, updateScheduledTask, cancelScheduledTask, getSubchats } from '../services/chatApi';
 import { ConfirmationModal } from './ConfirmationModal';
 import { KnowledgeHistoryBadge } from './KnowledgeAttachmentChips';
@@ -498,9 +499,9 @@ export function HistorySidebar({
             if (!thread.title || thread.title === "Untitled Chat" || thread.title.startsWith("Chat with")) {
                 return peerIdentifier ? `Chat with ${peerIdentifier}` : "Connection Chat";
             }
-            return thread.title;
+            return clipboardTitle(thread.title);
         }
-        return thread.title || "Untitled Chat";
+        return clipboardTitle(thread.title);
     }, [getMatchedFriend]);
 
     const getThreadCategory = useCallback((thread) => {
@@ -815,7 +816,7 @@ export function HistorySidebar({
                                             ) : (
                                                 <ArrowUpRight size={11} className="text-neutral-400 shrink-0" title="Outbound" />
                                             )}
-                                            <span className="truncate text-[11px]">{thread.title || "Untitled Chat"}</span>
+                                            <span className="truncate text-[11px]">{clipboardTitle(thread.title)}</span>
                                             {isStreaming && (
                                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                                             )}

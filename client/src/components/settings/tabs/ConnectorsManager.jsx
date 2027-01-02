@@ -17,7 +17,7 @@ import {
   Settings2,
   Lock,
   Search
-} from 'lucide-react';
+} from '../../common/icons';
 import { getAppToken } from '../../../services/chatApi';
 
 function getHeaders(extraHeaders = {}) {

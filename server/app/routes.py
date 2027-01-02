@@ -2694,6 +2694,13 @@ async def _agent_stream_generator(
                                 logger.debug(f"Failed to record token usage in stream: {rec_err}")
 
                             serialized = _serialize_message(last_msg)
+                            # TodoListMiddleware returns a state update plus a ToolMessage.
+                            # Preserve the structured list even when that message has no name.
+                            if (serialized and serialized.get("type") == "tool"
+                                    and isinstance(data, dict) and isinstance(data.get("todos"), list)
+                                    and serialized.get("name") in (None, "", "write_todos")):
+                                serialized["name"] = "write_todos"
+                                serialized["content"] = json.dumps(data["todos"], ensure_ascii=False)
                             if serialized is None:
                                 continue
                             if speed_mode == "flash":

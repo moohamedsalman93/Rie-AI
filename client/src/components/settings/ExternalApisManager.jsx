@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Link, Pencil, Trash2 } from 'lucide-react';
+import { Plus, Link, Pencil, Trash2 } from '../common/icons';
 import { ConfirmationModal } from '../ConfirmationModal';
 
 export function ExternalApisManager({ apis, onSave, isSaving }) {

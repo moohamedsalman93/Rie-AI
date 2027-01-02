@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Bot, Code2, MessageSquare, ChevronDown, Check } from "lucide-react";
+import { Bot, Code2, MessageSquare, ChevronDown, Check } from "./common/icons";
 
 const MODES = [
   {

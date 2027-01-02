@@ -5,8 +5,7 @@ import json
 import subprocess
 import threading
 import sys
-from typing import Literal, Optional, List
-from textwrap import dedent
+from typing import Annotated, Literal, Optional, List
 import pyautogui as pg
 import pythoncom
 import base64
@@ -14,9 +13,9 @@ import io
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from app.integrations.windows_mcp.desktop.service import Desktop
+from app.integrations.windows_mcp.desktop.service import Desktop, TargetError
 from app.integrations.windows_mcp.desktop.views import Image
-from app.integrations.windows_mcp.watch_cursor import WatchCursor
+from app.integrations.windows_mcp.watch_cursor import ACTIONS, WatchCursor
 from langchain_core.runnables import RunnableConfig
 from app.terminal_stream import streamer
 from app.powershell_capture import strip_clixml_noise, wrap_for_capture
@@ -27,13 +26,9 @@ logger = logging.getLogger(__name__)
 desktop = Desktop()
 watch_cursor = WatchCursor()
 
-# Start cursor watching in background (if needed)
-try:
-    watch_cursor.start()
-except Exception as e:
-    logger.error(f"Failed to start watch_cursor: {e}")
-
 # --- Tool Input Schemas ---
+
+Point = Annotated[List[int], Field(min_length=2, max_length=2)]
 
 class AppToolInput(BaseModel):
     mode: Literal['launch', 'resize', 'switch'] = Field(
@@ -41,8 +36,8 @@ class AppToolInput(BaseModel):
         description="Mode of operation: 'launch' to open/start an application (e.g. 'Notepad', 'Settings'), 'switch' to focus an existing window, 'resize' for window dimensions.",
     )
     name: Optional[str] = Field(None, description="Application name (e.g. 'Notepad', 'Settings', 'Calculator')")
-    window_loc: Optional[List[int]] = Field(None, description="Window location coordinates [x, y]")
-    window_size: Optional[List[int]] = Field(None, description="Window size [width, height]")
+    window_loc: Optional[Point] = Field(None, description="Window location coordinates [x, y]")
+    window_size: Optional[Point] = Field(None, description="Window size [width, height]")
 
 class PowershellToolInput(BaseModel):
     command: str = Field(
@@ -57,41 +52,45 @@ class StateToolInput(BaseModel):
     use_vision: bool = Field(False, description="Include screenshot in state. ONLY use this for complex problems, troubleshooting, or when textual info is insufficient.")
     use_dom: bool = Field(False, description="Extract browser DOM content")
 
-class ClickToolInput(BaseModel):
-    loc: List[int] = Field(..., description="Coordinates [x, y] to click")
-    button: Literal['left', 'right', 'middle'] = Field('left', description="Mouse button")
-    clicks: int = Field(1, description="Number of clicks")
+class TargetInput(BaseModel):
+    element_id: Optional[int] = Field(None, gt=0, description="ID from the latest get_desktop_state. Omit coordinates when using an ID.")
 
-class TypeToolInput(BaseModel):
+
+class ClickToolInput(TargetInput):
+    loc: Optional[Point] = Field(None, description="Coordinates [x, y] to click")
+    button: Literal['left', 'right', 'middle'] = Field('left', description="Mouse button")
+    clicks: int = Field(1, gt=0, description="Number of clicks")
+
+class TypeToolInput(TargetInput):
     text: str = Field(..., description="Text to type")
-    loc: Optional[List[int]] = Field(
+    loc: Optional[Point] = Field(
         None,
         description=(
             "Optional screen coordinates [x, y] to click before typing. "
-            "If omitted or null, types directly into the currently focused element/active window. "
+            "If both loc and element_id are omitted, types directly into the currently focused element/active window. "
             "To find exact coordinates for an input field or button, use 'get_desktop_state' first."
         ),
     )
     clear: bool = Field(False, description="Clear existing text first (Ctrl+A followed by Backspace)")
     press_enter: bool = Field(False, description="Press Enter key after typing")
 
-class ScrollToolInput(BaseModel):
-    loc: Optional[List[int]] = Field(None, description="Coordinates to scroll at")
+class ScrollToolInput(TargetInput):
+    loc: Optional[Point] = Field(None, description="Coordinates to scroll at")
     type: Literal['horizontal', 'vertical'] = Field('vertical', description="Scroll type")
     direction: Literal['up', 'down', 'left', 'right'] = Field('down', description="Scroll direction")
-    wheel_times: int = Field(1, description="Number of wheel rotations")
+    wheel_times: int = Field(1, gt=0, description="Number of wheel rotations")
 
-class DragToolInput(BaseModel):
-    to_loc: List[int] = Field(..., description="Destination coordinates [x, y]")
+class DragToolInput(TargetInput):
+    to_loc: Optional[Point] = Field(None, description="Destination coordinates [x, y]")
 
-class MoveToolInput(BaseModel):
-    to_loc: List[int] = Field(..., description="Target coordinates [x, y]")
+class MoveToolInput(TargetInput):
+    to_loc: Optional[Point] = Field(None, description="Target coordinates [x, y]")
 
 class ShortcutToolInput(BaseModel):
     shortcut: str = Field(..., description="Keyboard shortcut (e.g., 'ctrl+c')")
 
 class WaitToolInput(BaseModel):
-    duration: int = Field(..., description="Seconds to wait")
+    duration: float = Field(..., ge=0, allow_inf_nan=False, description="Seconds to wait")
 
 class ScrapeToolInput(BaseModel):
     url: str = Field(..., description="URL to scrape")
@@ -290,6 +289,46 @@ async def terminal_tool(command: str, config: RunnableConfig = None) -> str:
     finally:
         pythoncom.CoUninitialize()
 
+def compact_state(state, width, height, scale):
+    def app_row(app):
+        return [app.name, app.status.value, app.size.width, app.size.height, app.handle]
+
+    tree = state.tree_state
+    apps = [state.active_app] if state.active_app else []
+    apps.extend(state.apps)
+    names = list(dict.fromkeys(app.name for app in apps))
+    rows = []
+    for node in tree.interactive_nodes + tree.scrollable_nodes:
+        if node.app_name not in names:
+            names.append(node.app_name)
+        row = [node.element_id, names.index(node.app_name), node.control_type, node.name,
+               node.center.x, node.center.y]
+        extra = {}
+        if node.is_focused:
+            extra["focused"] = True
+        if getattr(node, "value", None) and node.value != node.name:
+            extra["value"] = node.value
+        if getattr(node, "shortcut", None):
+            extra["shortcut"] = node.shortcut
+        if getattr(node, "horizontal_scrollable", False):
+            extra["scroll_x_pct"] = node.horizontal_scroll_percent
+        if getattr(node, "vertical_scrollable", False):
+            extra["scroll_y_pct"] = node.vertical_scroll_percent
+        if extra:
+            row.append(extra)
+        rows.append(row)
+    return json.dumps({
+        "screen_px": [width, height], "screenshot_scale": scale,
+        "language": desktop.get_default_language(),
+        "window_columns": ["name", "status", "width", "height", "handle"],
+        "active_window": app_row(state.active_app) if state.active_app else None,
+        "other_windows": [app_row(app) for app in state.apps],
+        "app_names": names,
+        "element_columns": ["element_id", "app_index", "type", "name", "x", "y", "details?"],
+        "elements": rows,
+    }, ensure_ascii=False, separators=(",", ":"))
+
+
 def state_tool(use_vision: bool = False, use_dom: bool = False):
     pythoncom.CoInitialize()
     try:
@@ -301,29 +340,8 @@ def state_tool(use_vision: bool = False, use_dom: bool = False):
         scale = min(scale_width, scale_height)
         
         desktop_state = desktop.get_state(use_vision=use_vision, use_dom=use_dom, as_bytes=True, scale=scale)
-        interactive_elements = desktop_state.tree_state.interactive_elements_to_string()
-        scrollable_elements = desktop_state.tree_state.scrollable_elements_to_string()
-        apps = desktop_state.apps_to_string()
-        active_app = desktop_state.active_app_to_string()
-        default_lang = desktop.get_default_language() if hasattr(desktop, "get_default_language") else "en-US"
-        
-        result_text = dedent(f'''
-        Default Language of User:
-        {default_lang} with encoding: {desktop.encoding}
-                                
-        Focused App:
-        {active_app}
-    
-        Opened Apps:
-        {apps}
-    
-        List of Interactive Elements:
-        {interactive_elements or 'No interactive elements found.'}
-    
-        List of Scrollable Elements:
-        {scrollable_elements or 'No scrollable elements found.'}
-        ''')
-        
+        result_text = compact_state(desktop_state, screen_width, screen_height, scale if use_vision else 1)
+
         if use_vision and desktop_state.screenshot:
             # If screenshot is bytes (as_bytes=True in get_state), encode it
             if isinstance(desktop_state.screenshot, bytes):
@@ -343,51 +361,72 @@ def state_tool(use_vision: bool = False, use_dom: bool = False):
     finally:
         pythoncom.CoUninitialize()
 
-def click_tool(loc, button='left', clicks=1):
+def click_tool(loc=None, button='left', clicks=1, element_id=None):
     pythoncom.CoInitialize()
     try:
+        loc = desktop.resolve_target(loc, element_id)
+        if loc is None:
+            raise TargetError("Provide loc or element_id.")
         if len(loc) != 2: raise ValueError("loc must be [x, y]")
         desktop.click(loc=loc, button=button, clicks=clicks)
         return f"Clicked {button} {clicks} time(s) at {loc}"
+    except TargetError as exc:
+        return f"Error: {exc}"
     finally:
         pythoncom.CoUninitialize()
 
-def type_tool(text: str, loc: Optional[List[int]] = None, clear: bool = False, press_enter: bool = False):
+def type_tool(text: str, loc: Optional[Point] = None, clear: bool = False, press_enter: bool = False, element_id=None):
     pythoncom.CoInitialize()
     try:
+        loc = desktop.resolve_target(loc, element_id)
         if loc is not None:
             if len(loc) != 2:
                 raise ValueError("loc must be [x, y] coordinates")
             desktop.type(loc=tuple(loc), text=text, clear='true' if clear else 'false', press_enter='true' if press_enter else 'false')
-            return f"Typed '{text}' at {loc}"
+            return f"Typed {len(text)} characters at {loc}"
         else:
             desktop.type(loc=None, text=text, clear='true' if clear else 'false', press_enter='true' if press_enter else 'false')
-            return f"Typed '{text}' into focused element"
+            return f"Typed {len(text)} characters into focused element"
+    except TargetError as exc:
+        return f"Error: {exc}"
     finally:
         pythoncom.CoUninitialize()
 
-def scroll_tool(loc=None, type='vertical', direction='down', wheel_times=1):
+def scroll_tool(loc=None, type='vertical', direction='down', wheel_times=1, element_id=None):
     pythoncom.CoInitialize()
     try:
+        loc = desktop.resolve_target(loc, element_id)
         response = desktop.scroll(loc, type, direction, wheel_times)
         if response: return response
         return f"Scrolled {type} {direction} by {wheel_times} units"
+    except TargetError as exc:
+        return f"Error: {exc}"
     finally:
         pythoncom.CoUninitialize()
 
-def drag_tool(to_loc):
+def drag_tool(to_loc=None, element_id=None):
     pythoncom.CoInitialize()
     try:
+        to_loc = desktop.resolve_target(to_loc, element_id)
+        if to_loc is None:
+            raise TargetError("Provide to_loc or element_id.")
         desktop.drag(to_loc)
         return f"Dragged to {to_loc}"
+    except TargetError as exc:
+        return f"Error: {exc}"
     finally:
         pythoncom.CoUninitialize()
 
-def move_tool(to_loc):
+def move_tool(to_loc=None, element_id=None):
     pythoncom.CoInitialize()
     try:
+        to_loc = desktop.resolve_target(to_loc, element_id)
+        if to_loc is None:
+            raise TargetError("Provide to_loc or element_id.")
         desktop.move(to_loc)
         return f"Moved mouse to {to_loc}"
+    except TargetError as exc:
+        return f"Error: {exc}"
     finally:
         pythoncom.CoUninitialize()
 
@@ -399,7 +438,7 @@ def shortcut_tool(shortcut: str):
     finally:
         pythoncom.CoUninitialize()
 
-def wait_tool(duration: int):
+def wait_tool(duration: float):
     pg.sleep(duration)
     return f"Waited {duration} seconds"
 
@@ -442,13 +481,13 @@ WINDOWS_TOOLS = {
     "get_desktop_state": StructuredTool.from_function(
         func=state_tool,
         name="get_desktop_state",
-        description="Capture current desktop state, apps, and interactive elements.",
+        description="Returns compact JSON with native pixel coordinates and element_id values. Prefer these IDs for desktop actions. Screenshot labels match interactive IDs. Refresh after UI changes.",
         args_schema=StateToolInput,
     ),
     "mouse_click": StructuredTool.from_function(
         func=click_tool,
         name="mouse_click",
-        description="Perform a mouse click at specific coordinates.",
+        description="Click an element_id or loc [x,y].",
         args_schema=ClickToolInput,
     ),
     "keyboard_type": StructuredTool.from_function(
@@ -457,7 +496,7 @@ WINDOWS_TOOLS = {
         description=(
             "Type text into an application. "
             "If 'loc' [x, y] is provided, clicks at that coordinate before typing. "
-            "If 'loc' is omitted or null, types directly into the currently active/focused window or cursor position. "
+            "If both element_id and loc are omitted, types directly into the currently active/focused window or cursor position. "
             "Use 'get_desktop_state' beforehand if you need to determine coordinates for a specific input field."
         ),
         args_schema=TypeToolInput,
@@ -471,13 +510,13 @@ WINDOWS_TOOLS = {
     "drag_mouse": StructuredTool.from_function(
         func=drag_tool,
         name="drag_mouse",
-        description="Drag from current position to target coordinates.",
+        description="Drag from current position to element_id or to_loc.",
         args_schema=DragToolInput,
     ),
     "move_mouse": StructuredTool.from_function(
         func=move_tool,
         name="move_mouse",
-        description="Move mouse cursor to specific coordinates.",
+        description="Move mouse cursor to element_id or to_loc.",
         args_schema=MoveToolInput,
     ),
     "press_keys": StructuredTool.from_function(
@@ -499,3 +538,8 @@ WINDOWS_TOOLS = {
         args_schema=ScrapeToolInput,
     ),
 }
+
+
+for _name, _label in ACTIONS.items():
+    _tool = WINDOWS_TOOLS[_name]
+    _tool.func = watch_cursor.wrap(_tool.func, _label)

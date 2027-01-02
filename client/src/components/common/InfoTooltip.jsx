@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Info } from 'lucide-react';
+import { Info } from './icons';
 
 /**
  * Sleek, accessible InfoTooltip component.
@@ -133,7 +133,7 @@ export function InfoTooltip({
         if (e.key === 'Escape') setIsVisible(false);
       }}
     >
-      {icon || <Info size={size} className="stroke-[1.75]" />}
+      {icon || <Info size={size} />}
 
       {isVisible &&
         typeof document !== 'undefined' &&

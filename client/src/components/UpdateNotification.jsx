@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { Check, Download } from "./common/icons";
 import { downloadAppUpdate, installDownloadedUpdate } from "../services/updater";
 
 /**
@@ -42,13 +43,9 @@ export function UpdateBanner({ update, onDownloadComplete, onDismiss }) {
                     <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-6 h-6 bg-emerald-500/15 rounded-md flex items-center justify-center shrink-0 border border-emerald-500/20">
                             {status === "downloaded" ? (
-                                <svg className="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                                </svg>
+                                <Check size={14} className="text-emerald-400" />
                             ) : (
-                                <svg className="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                                </svg>
+                                <Download size={14} className="text-emerald-400" />
                             )}
                         </div>
 
@@ -173,19 +170,7 @@ export function UpdateInstallDialog({ update, onRestart, onLater }) {
 
                 <div className="relative z-10 flex flex-col items-center text-center">
                     <div className="w-10 h-10 bg-emerald-500/10 rounded-lg flex items-center justify-center mb-3 border border-emerald-500/20">
-                        <svg
-                            className="w-5 h-5 text-emerald-400"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                strokeWidth={2}
-                                d="M5 13l4 4L19 7"
-                            />
-                        </svg>
+                        <Check size={20} className="text-emerald-400" />
                     </div>
 
                     <h3 className="text-base font-medium text-neutral-100 mb-1">Update Ready</h3>

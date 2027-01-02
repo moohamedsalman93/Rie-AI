@@ -22,7 +22,7 @@ import {
   MoreVertical,
   History,
   ArrowLeftRight
-} from 'lucide-react';
+} from './common/icons';
 import {
   performBrowserAction,
   getBrowserActiveSession,

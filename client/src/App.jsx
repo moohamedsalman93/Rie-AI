@@ -20,6 +20,7 @@ import { LoadingScreen } from "./components/LoadingScreen";
 import { UpdateBanner, UpdateInstallDialog } from "./components/UpdateNotification";
 import { checkForAppUpdate, downloadAppUpdate, installDownloadedUpdate } from "./services/updater";
 import { NormalModeLayout } from "./components/NormalModeLayout";
+import { isDesktopCall } from "./hooks/useBubbleFollow";
 import { FloatingBubble } from "./components/FloatingBubble";
 import { FloatingChatWindow } from "./components/FloatingChatWindow";
 import { HITLApproval } from "./components/HITLApproval";
@@ -144,6 +145,7 @@ function MainApp() {
   const [windowMode, setWindowMode] = useState("floating");
   const [isAppInitializing, setIsAppInitializing] = useState(true);
   const [currentTool, setCurrentTool] = useState(null);
+  const [desktopCall, setDesktopCall] = useState(false);
   const [retryStatus, setRetryStatus] = useState(null);
   const [isLiveVoiceActive, setIsLiveVoiceActive] = useState(false);
   const [ownerState, setOwnerState] = useState(null);
@@ -1005,6 +1007,7 @@ function MainApp() {
         }
         const first = msg.tool_calls[0];
         const toolName = first.name || null;
+        setDesktopCall(msg.tool_calls.some(isDesktopCall));
         setCurrentTool(toolName);
 
         if (toolName === "run_terminal_command") {
@@ -1107,7 +1110,7 @@ function MainApp() {
           }
         }
 
-        if (!firstToolMinimizedRef.current && toolName !== "run_terminal_command" && toolName !== "ask_question" && toolName !== "render_ui" && windowMode !== "normal") {
+        if (isOpenRef.current && !firstToolMinimizedRef.current && toolName !== "run_terminal_command" && toolName !== "ask_question" && toolName !== "render_ui" && windowMode !== "normal") {
           firstToolMinimizedRef.current = true;
           minimizeToBottomCenter();
         }
@@ -3938,6 +3941,7 @@ function MainApp() {
               key="bubble"
               suspendWindowResize={suspendBubbleResize}
               privacyToast={privacyToast}
+              desktopCall={Boolean(currentTool && desktopCall)}
               currentTool={currentTool}
               retryStatus={retryStatus}
               isLoading={isLoading}
@@ -3948,6 +3952,7 @@ function MainApp() {
               liveVoiceActiveTool={liveVoiceActiveTool}
               hasPendingAction={Object.keys(pendingActions).length > 0} // Any thread has pending HITL
               isSnapping={isSnapping}
+              onStop={handleCancelRequest}
               onMouseDown={handleBubbleMouseDown}
               getToolDisplayName={getToolDisplayName}
               bubbleRef={bubbleRef}

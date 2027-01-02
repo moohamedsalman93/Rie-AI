@@ -1,4 +1,4 @@
-import { AlertCircle, Loader2, Mic, MicOff, PhoneOff, RotateCcw, X } from "lucide-react";
+import { AlertCircle, Loader2, Mic, MicOff, PhoneOff, RotateCcw, X } from "./common/icons";
 import { getToolDisplayName } from "../constants/appConfig";
 
 const voiceFilterLabels = {

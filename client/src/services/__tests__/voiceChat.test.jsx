@@ -139,11 +139,10 @@ describe("voice in the chat timeline", () => {
     const html = renderToStaticMarkup(
       <ChatMessages messages={messages} isVoiceActive onCancelSubAgent={vi.fn()} />
     );
-    expect(html).toContain("Autonomous Subagent");
-    expect(html).toContain("job_test_123");
+    expect(html).toContain("Agent");
+    expect(html).not.toContain("job_test_123");
     expect(html).toContain("Fix tests and build project");
-    expect(html).toContain("Working");
-    expect(html).toContain("Cancel");
+    expect(html).toContain("Stop agent");
     expect(html).toContain("Editing file: src/App.jsx");
 
     // Complete the job
@@ -159,4 +158,24 @@ describe("voice in the chat timeline", () => {
     expect(completedHtml).toContain("Done");
     expect(completedHtml).not.toContain("Cancel");
   });
+});
+
+it("merges launches with progress in either order and keeps failures visible", () => {
+  const launch = { id:"call1", name:"spawn_subagent", status:"running", args:{task:"Review logs"} };
+  const ack = {...launch, status:"completed", result:JSON.stringify({job_id:"j1",status:"started"})};
+  const progress = {job_id:"j1",task:"Review logs",status:"running",event:"Executing read_system_logs"};
+  const start = upsertVoiceToolMessage([],launch);
+  expect(start).toHaveLength(0);
+  for (const messages of [
+    upsertVoiceToolMessage(upsertVoiceJobMessage(start,progress),ack),
+    upsertVoiceJobMessage(upsertVoiceToolMessage(start,ack),progress),
+  ]) {
+    expect(messages).toHaveLength(1);
+    const html = renderToStaticMarkup(<ChatMessages messages={messages} isVoiceActive />);
+    expect(html).toContain("Reading system logs");
+    expect(html).not.toContain("Spawn Subagent");
+    const done = upsertVoiceJobMessage(messages,{job_id:"j1",status:"completed",result:"OK"});
+    expect(upsertVoiceJobMessage(done,progress)).toBe(done);
+  }
+  expect(upsertVoiceToolMessage([], {...launch,status:"failed",result:"Error"})).toHaveLength(1);
 });

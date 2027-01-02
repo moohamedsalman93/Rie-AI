@@ -1,5 +1,7 @@
 name: Desktop builds
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -14,9 +16,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
       - uses: actions/setup-python@v5
         with:
-          python-version: 3.11.9
+          python-version: '3.11.9'
       - uses: dtolnay/rust-toolchain@stable
       - if: runner.os == 'Linux'
         run: |
@@ -28,11 +32,13 @@ jobs:
         working-directory: server
         run: |
           pipx install poetry==2.2.1 --force
+          export PATH="$HOME/.local/bin:$PATH"
           poetry env use "$(which python)"
           poetry install --no-root
           poetry run pyinstaller --noconfirm rie-backend.spec
           mkdir -p ../client/src-tauri/bin
           triple=$(rustc -vV | awk '/^host:/ {print $2}')
+          test -x dist/rie-backend
           cp dist/rie-backend "../client/src-tauri/bin/rie-backend-$triple"
       - name: Build desktop package
         working-directory: client
@@ -43,6 +49,7 @@ jobs:
         with:
           name: Rie-${{ runner.os }}
           if-no-files-found: error
+          compression-level: 0
           path: |
             client/src-tauri/target/release/bundle/dmg/*.dmg
             client/src-tauri/target/release/bundle/appimage/*.AppImage

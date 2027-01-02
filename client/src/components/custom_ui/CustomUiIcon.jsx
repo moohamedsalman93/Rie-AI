@@ -36,7 +36,7 @@ import {
   Rocket,
   Box,
   Code2,
-} from 'lucide-react';
+} from '../common/icons';
 
 const COMMON_ICONS = {
   sparkles: Sparkles,

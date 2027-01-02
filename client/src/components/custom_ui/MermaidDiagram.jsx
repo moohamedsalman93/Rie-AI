@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useId, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { GitGraph, Copy, Check, ZoomIn, ZoomOut, RotateCcw, Code2, Eye } from 'lucide-react';
+import { GitGraph, Copy, Check, ZoomIn, ZoomOut, RotateCcw, Code2, Eye } from '../common/icons';
 import mermaid from 'mermaid';
 import { SvgFlowchart } from './SvgFlowchart';
 

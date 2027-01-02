@@ -11,7 +11,7 @@ import {
   Terminal,
   Clock,
   Sparkles,
-} from "lucide-react";
+} from "./common/icons";
 import { getThreadMessages, streamChat, getThreadInfo } from "../services/chatApi";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolChip, ToolCallGroup } from "./ToolChip";

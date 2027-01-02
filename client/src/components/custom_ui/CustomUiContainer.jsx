@@ -9,7 +9,7 @@ import {
   Check,
   Eye,
   CheckCircle2,
-} from 'lucide-react';
+} from '../common/icons';
 import { CustomChart } from './CustomChart';
 import { CustomCard } from './CustomCard';
 import { CustomButtons } from './CustomButtons';

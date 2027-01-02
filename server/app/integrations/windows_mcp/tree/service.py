@@ -1,3 +1,4 @@
+from app.integrations.windows_mcp.watch_cursor import OVERLAY_HANDLES
 from app.integrations.windows_mcp.tree.config import INTERACTIVE_CONTROL_TYPE_NAMES,DOCUMENT_CONTROL_TYPE_NAMES,INFORMATIVE_CONTROL_TYPE_NAMES, DEFAULT_ACTIONS, THREAD_MAX_RETRIES
 from app.integrations.windows_mcp.tree.views import TreeElementNode, ScrollElementNode, TextElementNode, Center, BoundingBox, TreeState, DOMInfo
 from uiautomation import Control,ImageControl,ScrollPattern,WindowControl,Rect,GetRootControl,PatternId
@@ -22,6 +23,13 @@ if TYPE_CHECKING:
     from app.integrations.windows_mcp.desktop.service import Desktop
     from app.integrations.windows_mcp.desktop.views import App
     
+def runtime_id(node):
+    try:
+        return tuple(node.GetRuntimeId() or ())
+    except Exception:
+        return ()
+
+
 class Tree:
     def __init__(self,desktop:'Desktop'):
         self.desktop=desktop
@@ -36,7 +44,9 @@ class Tree:
     def get_state(self,active_app:'App',other_apps:list['App'],use_dom:bool=False)->TreeState:
         root=GetRootControl()
         other_apps_handle=set(map(lambda other_app: other_app.handle,other_apps))
-        apps=list(filter(lambda app:app.NativeWindowHandle not in other_apps_handle,root.GetChildren()))
+        apps = [app for app in root.GetChildren()
+                if (handle := app.NativeWindowHandle) not in OVERLAY_HANDLES
+                and handle not in other_apps_handle]
         del other_apps_handle
         if active_app:
             apps=list(filter(lambda app:app.ClassName!='Progman',apps))
@@ -251,6 +261,7 @@ class Tree:
                         'xpath':'',
                         'center':center,
                         'app_name':app_name,
+                        'runtime_id':runtime_id(node),
                         'is_focused':is_focused
                     }))
             elif element_has_child_element(node,'link','heading'):
@@ -272,6 +283,7 @@ class Tree:
                     'xpath':'',
                     'center':center,
                     'app_name':app_name,
+                    'runtime_id':runtime_id(node),
                     'is_focused':is_focused
                 }))
             
@@ -304,6 +316,7 @@ class Tree:
                     'horizontal_scroll_percent':scroll_pattern.HorizontalScrollPercent if scroll_pattern.HorizontallyScrollable else 0,
                     'vertical_scrollable':scroll_pattern.VerticallyScrollable,
                     'vertical_scroll_percent':scroll_pattern.VerticalScrollPercent if scroll_pattern.VerticallyScrollable else 0,
+                    'runtime_id':runtime_id(node),
                     'is_focused':node.HasKeyboardFocus
                 }))
                     
@@ -325,6 +338,7 @@ class Tree:
                         'center':center,
                         'xpath':'',
                         'app_name':app_name,
+                        'runtime_id':runtime_id(node),
                         'is_focused':is_focused
                     })
                     dom_interactive_nodes.append(tree_node)
@@ -341,6 +355,7 @@ class Tree:
                         'center':center,
                         'xpath':'',
                         'app_name':app_name,
+                        'runtime_id':runtime_id(node),
                         'is_focused':is_focused
                     })
                     interactive_nodes.append(tree_node)
@@ -424,14 +439,8 @@ class Tree:
         scaled_height = int(original_height * scale)
         screenshot = screenshot.resize((scaled_width, scaled_height), Image.Resampling.LANCZOS)
         
-        # Add padding
-        padding = 5
-        width = int(screenshot.width + (1.5 * padding))
-        height = int(screenshot.height + (1.5 * padding))
-        padded_screenshot = Image.new("RGB", (width, height), color=(255, 255, 255))
-        padded_screenshot.paste(screenshot, (padding, padding))
-
-        draw = ImageDraw.Draw(padded_screenshot)
+        # Keep the screenshot origin aligned with native [0, 0].
+        draw = ImageDraw.Draw(screenshot)
         font_size = 12
         try:
             font = ImageFont.truetype('arial.ttf', font_size)
@@ -445,12 +454,12 @@ class Tree:
             box = node.bounding_box
             color = get_random_color()
 
-            # Scale and pad the bounding box coordinates
+            # Scale the bounding box coordinates
             adjusted_box = (
-                int(box.left * scale) + padding,
-                int(box.top * scale) + padding,
-                int(box.right * scale) + padding,
-                int(box.bottom * scale) + padding
+                int(box.left * scale),
+                int(box.top * scale),
+                int(box.right * scale),
+                int(box.bottom * scale)
             )
             # Draw bounding box
             draw.rectangle(adjusted_box, outline=color, width=2)
@@ -461,16 +470,15 @@ class Tree:
             left, top, right, bottom = adjusted_box
 
             # Label position above bounding box
-            label_x1 = right - label_width
-            label_y1 = top - label_height - 4
-            label_x2 = label_x1 + label_width
+            label_x1 = max(0, min(right, screenshot.width) - label_width - 4)
+            label_y1 = max(0, top - label_height - 4)
+            label_x2 = label_x1 + label_width + 4
             label_y2 = label_y1 + label_height + 4
 
             # Draw label background and text
             draw.rectangle([(label_x1, label_y1), (label_x2, label_y2)], fill=color)
             draw.text((label_x1 + 2, label_y1 + 2), str(label), fill=(255, 255, 255), font=font)
 
-        # Draw annotations in parallel
-        with ThreadPoolExecutor() as executor:
-            executor.map(draw_annotation, range(len(nodes)), nodes)
-        return padded_screenshot
+        for label, node in enumerate(nodes):
+            draw_annotation(getattr(node, "element_id", None) or label, node)
+        return screenshot

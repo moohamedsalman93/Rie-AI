@@ -17,7 +17,7 @@ import {
   Maximize2,
   Save,
   FileCode,
-} from 'lucide-react';
+} from '../common/icons';
 import { ConfirmationModal } from '../ConfirmationModal';
 import {
   listKnowledge,

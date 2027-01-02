@@ -77,6 +77,8 @@ class TreeElementNode:
     center: Center
     xpath:str
     is_focused:bool
+    runtime_id: tuple = ()
+    element_id: int | None = None
 
     def to_row(self, index: int):
         return [index, self.app_name, self.control_type, self.name, self.value, self.shortcut, self.center.to_string(),self.is_focused]
@@ -94,6 +96,8 @@ class ScrollElementNode:
     vertical_scrollable: bool
     vertical_scroll_percent: float
     is_focused: bool
+    runtime_id: tuple = ()
+    element_id: int | None = None
 
     def to_row(self, index: int, base_index: int):
         return [

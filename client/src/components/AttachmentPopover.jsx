@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { motion } from "framer-motion";
+import { Upload, Monitor, Folder, Clipboard, BookOpen } from "./common/icons";
 
 /**
  * Unified AttachmentPopover component used across Floating and Normal workspace modes.
@@ -67,11 +68,7 @@ export function AttachmentPopover({
         className="flex w-full items-center gap-3 rounded-xl py-1.5 px-2 text-sm text-neutral-300 transition-all hover:bg-white/5 hover:text-white group"
       >
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/10 text-blue-400 group-hover:bg-blue-500/20 transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="17 8 12 3 7 8" />
-            <line x1="12" y1="3" x2="12" y2="15" />
-          </svg>
+          <Upload size={16} />
         </div>
         <div className="flex flex-col items-start translate-y-[0.5px]">
           <span className="font-medium text-[13px]">Upload File</span>
@@ -88,11 +85,7 @@ export function AttachmentPopover({
         className="flex w-full items-center gap-3 rounded-xl py-1.5 px-2 text-sm text-neutral-300 transition-all hover:bg-white/5 hover:text-white group"
       >
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500/20 transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect width="20" height="14" x="2" y="3" rx="2" />
-            <path d="M8 21h8" />
-            <path d="M12 17v4" />
-          </svg>
+          <Monitor size={16} />
         </div>
         <div className="flex flex-col items-start translate-y-[0.5px]">
           <span className="font-medium text-[13px]">Current Screen</span>
@@ -109,9 +102,7 @@ export function AttachmentPopover({
         className="flex w-full items-center gap-3 rounded-xl py-1.5 px-2 text-sm text-neutral-300 transition-all hover:bg-white/5 hover:text-white group"
       >
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400 group-hover:bg-amber-500/20 transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-          </svg>
+          <Folder size={16} />
         </div>
         <div className="flex flex-col items-start translate-y-[0.5px]">
           <span className="font-medium text-[13px]">Project Path</span>
@@ -128,10 +119,7 @@ export function AttachmentPopover({
         className="flex w-full items-center gap-3 rounded-xl py-1.5 px-2 text-sm text-neutral-300 transition-all hover:bg-white/5 hover:text-white group"
       >
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-pink-500/10 text-pink-400 group-hover:bg-pink-500/20 transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
-            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-          </svg>
+          <Clipboard size={16} />
         </div>
         <div className="flex flex-col items-start translate-y-[0.5px]">
           <span className="font-medium text-[13px]">Clipboard</span>
@@ -148,9 +136,7 @@ export function AttachmentPopover({
         className="flex w-full items-center gap-3 rounded-xl py-1.5 px-2 text-sm text-neutral-300 transition-all hover:bg-white/5 hover:text-white group"
       >
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-500/10 text-violet-400 group-hover:bg-violet-500/20 transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
-          </svg>
+          <BookOpen size={16} />
         </div>
         <div className="flex flex-col items-start translate-y-[0.5px]">
           <span className="font-medium text-[13px]">Custom Knowledge</span>

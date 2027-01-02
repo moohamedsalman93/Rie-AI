@@ -1,4 +1,4 @@
-import { Sparkles, Cloud, Zap } from 'lucide-react';
+import { Sparkles, Cloud, Zap } from '../common/icons';
 import logo from '../../assets/logo.png';
 import geminiIcon from '../../assets/gemini-color.svg';
 import deepseekIcon from '../../assets/deepseek-icon.svg';

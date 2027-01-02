@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X } from "lucide-react";
+import { X } from "./common/icons";
 import { ScheduledTasksPanel } from "./ScheduledTasksPanel";
 
 function previewBody(text, max = 140) {

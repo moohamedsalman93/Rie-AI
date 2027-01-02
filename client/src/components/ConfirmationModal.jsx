@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Trash2, AlertTriangle, Info, X } from 'lucide-react';
+import { Trash2, AlertTriangle, Info, X } from './common/icons';
 
 export function ConfirmationModal({
     isOpen,

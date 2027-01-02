@@ -3,6 +3,7 @@ import os
 from PyInstaller.utils.hooks import collect_all
 
 datas = [
+    ('../client/src/index.css', 'rie_theme'),
     ('app/plugins', 'app/plugins'),
     ('../extensions', 'extensions'),
 ]

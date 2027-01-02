@@ -21,7 +21,7 @@ import {
   ChevronDown,
   ChevronUp,
   X
-} from "lucide-react";
+} from "../common/icons";
 import {
   getBrowserStatus,
   getBrowserSessions,

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowDown, ArrowRight, Check, CheckCircle2, Clock, AlertCircle, Play, ChevronRight } from 'lucide-react';
+import { ArrowDown, ArrowRight, Check, CheckCircle2, Clock, AlertCircle, Play, ChevronRight } from '../common/icons';
 import { CustomUiIcon } from './CustomUiIcon';
 
 export function SvgFlowchart({ data = {}, onSend, onAction, disabled = false }) {
